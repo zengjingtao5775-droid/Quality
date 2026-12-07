@@ -75,6 +75,7 @@ if getattr(_tu_risk_poc_ui, "RISK_POC_UI_VERSION", "") != "2026-11-19-v14-overla
     importlib.reload(_tu_risk_poc_ui)
 from tu_risk_poc_ui import render_tu_risk_poc
 from cluster_weights import current_weights, fsd_cluster_view, cmw_cluster_view
+from problem_card_instructions import PROBLEM_CARD_INSTRUCTIONS
 import cluster_settings_ui as _cluster_settings_ui
 if getattr(_cluster_settings_ui, "CLUSTER_SETTINGS_UI_VERSION", "") != "2026-11-19-v8-default-risk-thresholds":
     importlib.reload(_cluster_settings_ui)
@@ -1378,6 +1379,40 @@ st.markdown(
         font-weight: 740;
         margin-bottom: 9px;
     }
+    .kpi-label:has(.kpi-help) {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+    }
+    .kpi-help summary {
+        list-style: none;
+        color: #475569;
+        cursor: pointer;
+        min-width: 24px;
+        min-height: 24px;
+        text-align: center;
+        border-radius: 4px;
+    }
+    .kpi-help summary::-webkit-details-marker {display: none;}
+    .kpi-help summary:hover, .kpi-help[open] summary {color: #3341c4; background: #eef2ff;}
+    .kpi-help summary:focus-visible {outline: 2px solid #5363e6;}
+    .kpi-card:has(.kpi-help[open]) {overflow: visible; z-index: 4;}
+    .kpi-help-panel {
+        position: absolute;
+        inset-inline: 12px;
+        margin-top: 6px;
+        padding: 12px;
+        border: 1px solid #dbe2f1;
+        border-radius: 8px;
+        background: #fff;
+        box-shadow: 0 8px 20px rgba(15, 23, 42, .16);
+        color: #334155;
+        font-size: .82rem;
+        font-weight: 400;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+    }
+    .kpi-help-panel div + div {margin-top: 8px;}
     .kpi-value {
         color: #111827;
         font-size: clamp(1.72rem, 2.2vw, 2.0rem);
@@ -9499,9 +9534,27 @@ def render_kpi_cards(cards: list[dict[str, str]], variant: str = ""):
             if trend_direction and trend_label
             else ""
         )
+        instruction = PROBLEM_CARD_INSTRUCTIONS.get(card.get("instruction_id", ""))
+        help_html = ""
+        if instruction:
+            sections = (
+                t("计算口径", "Calculation"),
+                t("统计范围", "Scope"),
+                t("数据来源", "Source"),
+            )
+            rows = "".join(
+                f"<div><strong>{heading}</strong><br>{html.escape(t(*copy))}</div>"
+                for heading, copy in zip(sections, instruction)
+            )
+            help_label = html.escape(t("查看指标说明", "View indicator definition"))
+            help_html = (
+                '<details class="kpi-help">'
+                f'<summary aria-label="{help_label} · {label}">ⓘ</summary>'
+                f'<div class="kpi-help-panel">{rows}</div></details>'
+            )
         html_parts.append(
             f"<div class=\"kpi-card {card.get('level', 'medium')}\">"
-            f"<div class=\"kpi-label\">{label}</div>"
+            f"<div class=\"kpi-label\">{label}{help_html}</div>"
             f"<div class=\"kpi-value-row\"><div class=\"kpi-value\">{value}</div>{value_trend_html}</div>"
             f"<div class=\"kpi-note\">{note}</div>"
             f"</div>"
@@ -12550,7 +12603,9 @@ def build_zx_kpi_cards(
         }
 
     decathlon_fqc_card = fqc_owner_card("Decathlon", "迪卡侬验货合格率", "Decathlon Inspection RFT")
+    decathlon_fqc_card["instruction_id"] = "zx_dkl_rft"
     zx_factory_pqc_card = {
+        "instruction_id": "zx_pqc_rft",
         "label": t("中兴工厂 PQC 一次通过率", "ZX Factory PQC End-of-line RFT"),
         "value": pct(eol_rft) if pd.notna(eol_rft) else "N/A",
         "note": eol_trend_note,
@@ -12685,6 +12740,7 @@ def build_zx_kpi_cards(
         decathlon_fqc_card,
         zx_factory_pqc_card,
         {
+            "instruction_id": "zx_rpm",
             "label": f"RPM ({metric_period})",
             "value": num(rpm_r12m, 0) if pd.notna(rpm_r12m) else "N/A",
             "note": rpm_note,
@@ -12694,6 +12750,7 @@ def build_zx_kpi_cards(
             "level": "high" if pd.notna(rpm_r12m) and rpm_r12m >= 1_000 else "medium" if pd.notna(rpm_r12m) and rpm_r12m >= 500 else "low",
         },
         {
+            "instruction_id": "zx_nqc",
             "label": t(f"NQC 金额（{metric_period}）", f"NQC Amount ({metric_period})"),
             "value": f"€{num(total_nqc)}" if pd.notna(total_nqc) else "N/A",
             "note": nqc_note,
@@ -12703,6 +12760,7 @@ def build_zx_kpi_cards(
             "level": "high" if nqc_trend_direction == "up" else "low" if nqc_trend_direction == "down" else "medium",
         },
         {
+            "instruction_id": "zx_iv",
             "label": t("工厂售前 IV", "Factory Before-Sale IV"),
             "value": f"{iv_current:,}" if iv_available else "—",
             "note": yoy_note,
@@ -21782,25 +21840,28 @@ def render_unified_bme(scope, events, customer_nc, orders, cluster_inputs):
     if scope.includes_supplier("CMW"):
         denominator = cmw.inspected_qty.sum()
         incoming_rpm = float(cmw.defect_qty.sum() / denominator * 1_000_000) if denominator > 0 else np.nan
-        cards.append({"label": t("CMW 来料退货 RPM", "CMW Incoming Return RPM"), "value": num(incoming_rpm, 0) if pd.notna(incoming_rpm) else "—", "note": t("退货数量 ÷ 来料数量 × 1,000,000", "Returned qty / incoming qty × 1,000,000"), "level": "medium"})
+        cards.append({"instruction_id": "cmw_iqc_rpm", "label": t("CMW 来料退货 RPM", "CMW Incoming Return RPM"), "value": num(incoming_rpm, 0) if pd.notna(incoming_rpm) else "—", "note": t("退货数量 ÷ 来料数量 × 1,000,000", "Returned qty / incoming qty × 1,000,000"), "level": "medium"})
         final = view.loc[view.supplier.eq("CMW") & view.stage.eq("AQL") & view.inspected_qty.gt(0)]
         rate = final.defect_qty.sum() / final.inspected_qty.sum() if not final.empty else np.nan
-        cards.append({"label": t("CMW FQC NC 率", "CMW FQC NC Rate"), "value": pct(rate) if pd.notna(rate) else "—", "note": t("期间疵点数量 ÷ 检验数量", "Period defect points / inspected qty"), "level": "medium"})
+        cards.append({"instruction_id": "cmw_fqc_nc", "label": t("CMW FQC NC 率", "CMW FQC NC Rate"), "value": pct(rate) if pd.notna(rate) else "—", "note": t("期间疵点数量 ÷ 检验数量", "Period defect points / inspected qty"), "level": "medium"})
     if scope.includes_supplier("FSD"):
-        for metric, label, currency in [("rpm_now", "FSD RPM", ""), ("nqc_now", "FSD NQC", "€")]:
+        for metric, label, currency, instruction_id in [
+            ("rpm_now", "FSD RPM", "", "fsd_rpm"),
+            ("nqc_now", "FSD NQC", "€", "fsd_nqc"),
+        ]:
             value = metrics.get(metric)
-            cards.append({"label": label + t("（源快照 N0）", " (N0 snapshot)"), "value": currency + num(value, 0 if metric == "rpm_now" else 2) if value is not None else "—", "note": t("按精确 FSD Item → Model 映射汇总", "Aggregated through exact FSD Item → Model mapping"), "level": "medium"})
+            cards.append({"instruction_id": instruction_id, "label": label + t("（源快照 N0）", " (N0 snapshot)"), "value": currency + num(value, 0 if metric == "rpm_now" else 2) if value is not None else "—", "note": t("按精确 FSD Item → Model 映射汇总", "Aggregated through exact FSD Item → Model mapping"), "level": "medium"})
         attr = view.loc[view.supplier.eq("FSD") & view.stage.isin(["AQL", "DKL"]) & view.inspected_qty.gt(0)]
         rate = attr.defect_qty.sum() / attr.inspected_qty.sum() if not attr.empty else np.nan
-        cards.append({"label": t("FSD 检验 NC 率", "FSD Inspection NC Rate"), "value": pct(rate) if pd.notna(rate) else "—", "note": t("期间不良数量 ÷ 检验数量", "Period NC qty / inspected qty"), "level": "medium"})
+        cards.append({"instruction_id": "fsd_inspection_nc", "label": t("FSD 检验 NC 率", "FSD Inspection NC Rate"), "value": pct(rate) if pd.notna(rate) else "—", "note": t("期间不良数量 ÷ 检验数量", "Period NC qty / inspected qty"), "level": "medium"})
     if scope.includes_supplier("TEKTRO"):
         lab = view.loc[view.supplier.eq("TEKTRO") & view.stage.eq("LAB") & view.inspected_qty.gt(0) & view.spec_low.notna()]
         rate = lab.defect_qty.sum() / lab.inspected_qty.sum() if not lab.empty else np.nan
         cards.extend([
-            {"label": t("TEKTRO 零部件 RPM", "TEKTRO Component RPM"), "value": "—", "note": t("缺少订单量分母", "Order denominator unavailable"), "level": "medium"},
-            {"label": t("TEKTRO LAB 检验 NC 率", "TEKTRO LAB Inspection NC Rate"), "value": pct(rate) if pd.notna(rate) else "—", "note": t("按源检验规格判断", "Assessed against source inspection specifications"), "level": "medium"},
+            {"instruction_id": "tektro_rpm", "label": t("TEKTRO 零部件 RPM", "TEKTRO Component RPM"), "value": "—", "note": t("缺少订单量分母", "Order denominator unavailable"), "level": "medium"},
+            {"instruction_id": "tektro_lab", "label": t("TEKTRO LAB 检验 NC 率", "TEKTRO LAB Inspection NC Rate"), "value": pct(rate) if pd.notna(rate) else "—", "note": t("按源检验规格判断", "Assessed against source inspection specifications"), "level": "medium"},
         ])
-    cards.append({"label": "BME IV", "value": "—", "note": t("暂无可关联 CC / Model 的 IV 数据源", "No IV source linked to CC / Model"), "level": "medium"})
+    cards.append({"instruction_id": "bme_iv", "label": "BME IV", "value": "—", "note": t("暂无可关联 CC / Model 的 IV 数据源", "No IV source linked to CC / Model"), "level": "medium"})
     st.subheader("Problem Card")
     render_kpi_cards(cards, variant="bme-overall")
     risks = []
