@@ -9538,9 +9538,9 @@ def render_kpi_cards(cards: list[dict[str, str]], variant: str = ""):
         help_html = ""
         if instruction:
             sections = (
-                t("计算口径", "Calculation"),
-                t("统计范围", "Scope"),
-                t("数据来源", "Source"),
+                t("指标含义", "Indicator Meaning"),
+                t("数据最新时间（示例）", "Data Refreshed at (Mock)"),
+                t("更新频率（示例）", "Frequency (Mock)"),
             )
             rows = "".join(
                 f"<div><strong>{heading}</strong><br>{html.escape(t(*copy))}</div>"
