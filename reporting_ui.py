@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import reporting_analysis as analysis
+import reporting_list as listing
 import reporting_metrics as m
 from reporting_sources import SOURCES, build_evidence, inputs
 
@@ -64,9 +65,9 @@ def chart(fig, height=300, **kwargs):
 def go_to(page, kind=None, entity=None):
     st.query_params["report"] = page
     if kind:
+        st.session_state.pop("rp_section", None)
         st.session_state.rp_kind = kind
         st.session_state.rp_entity = entity
-    st.session_state.rp_click = st.session_state.get("rp_click", 0) + 1
 
 
 def header(text, detail="", badge=""):
@@ -77,7 +78,7 @@ def header(text, detail="", badge=""):
     )
 
 
-def filters(f, t, page):
+def filters(f, t, page, tools=None):
     labels = [
         "Vendor DPP",
         "Community",
@@ -119,13 +120,20 @@ def filters(f, t, page):
                     view = view[view[field].isin(selected[field])]
         return view
 
-    with st.container(key="rp_filters" if page == "overview" else "rp_folded_filters"):
-        if page == "overview":
-            view = render_fields(FILTERS[:6], f)
-        else:
-            label = (
-                t("筛选", "Filters") + "　·　" + (" / ".join(current) if current else t("全部数据", "All data"))
+    if tools:
+        with tools[3]:
+            view = f
+            for i in (0, 2, 4):
+                view = render_fields(FILTERS[i : i + 2], view)
+            st.button(
+                t("清除筛选", "Clear filters"), on_click=reset, key="rp_clear_inline", use_container_width=True
             )
+    elif page == "overview":
+        with st.container(key="rp_filters"):
+            view = render_fields(FILTERS[:6], f)
+    else:
+        with st.container(key="rp_folded_filters"):
+            label = t("筛选", "Filters") + ("　·　" + " / ".join(current) if current else "")
             with st.expander(label):
                 view = render_fields(FILTERS[:6], f)
     with st.sidebar:
@@ -150,15 +158,20 @@ def card(page, title, value, text, sub, help_text, color=""):
     with st.container(key="rpc_" + page):
         st.html(
             f'<div class="rp-card {color}"><div class="label">{escape(title)}<span>↗</span></div>'
-            f"<b>{escape(value)}</b><small>{escape(text)}<br><span>{escape(sub)}</span></small></div>"
+            f"<b>{escape(value)}</b><small>{escape(text)}</small></div>"
         )
         st.button(
-            title, key="rp_open_" + page, on_click=go_to, args=(page,), help=help_text, use_container_width=True
+            title,
+            key="rp_open_" + page,
+            on_click=go_to,
+            args=(page,),
+            help=sub + "\n\n" + help_text,
+            use_container_width=True,
         )
 
 
 def source_help(c, sources):
-    return "\n\n".join(f"**{s}** · {c['required'][s]}" for s in sources)
+    return f"{c['id']} · v{c['version']}\n\n" + "\n\n".join(f"**{s}** · {c['required'][s]}" for s in sources)
 
 
 def primary_measure(f, category):
@@ -274,6 +287,11 @@ def overview(f, a, ranks, c, t):
                         f"{sum(r.High & (r.index.get_level_values('nature') == 'CPT'))}"
                     )
                     if i == 0
+                    else t(
+                        f"{limited.sum():,} 受限 · {r.Score.isna().sum():,} 无评分",
+                        f"{limited.sum():,} limited · {r.Score.isna().sum():,} unscored",
+                    )
+                    if r.Score.isna().any()
                     else t(f"{limited.sum():,} 项评分受限", f"{limited.sum():,} limited by coverage"),
                     t(
                         f"共 {len(r):,} 项 · {r.Score.isna().sum()} 项无评分",
@@ -325,12 +343,6 @@ def overview(f, a, ranks, c, t):
                 + source_help(c, SOURCES),
                 "dates",
             )
-    st.caption(
-        t(
-            "主值按全部记录计算。周与年累计以各指标最新日期为准。— 表示证据不足。",
-            "All records · week and YTD use the latest valid date per measure. — indicates insufficient evidence.",
-        )
-    )
 
 
 def confidence_view(f, a, gaps, c, t):
@@ -685,7 +697,9 @@ def machine_chart(d, t):
     )
 
 
-def ranking(kind, f, ranks, c, t):
+def ranking(kind, f, ranks, c, t, tools, meta):
+    title, typ, status, _, order, up, export = tools
+    nature = None
     r = ranks[kind][0]
     if kind == "Supplier":
         available = set(r.index.get_level_values("nature"))
@@ -695,36 +709,21 @@ def ranking(kind, f, ranks, c, t):
         # Streamlit treats a translated label as a new widget. Carry the code
         # across that change, even when the existing selection is still valid.
         st.session_state["rp_nature"] = selected
-        nature = st.segmented_control(
+        nature = typ.segmented_control(
             t("供应商类型", "Supplier type"),
             ["FG", "CPT"],
             default=None,
-            format_func=lambda v: (
-                t("成品工厂 · FG", "FG factories")
-                if v == "FG"
-                else t("物料工厂 / 供应商 · CPT", "Material factories / suppliers")
-            ),
+            format_func=lambda v: t("成品厂", "Finished") if v == "FG" else t("物料厂", "Material"),
             key="rp_nature",
+            width="stretch",
             label_visibility="collapsed",
         )
         if not nature:
             st.caption(t("请选择工厂类型。", "Select a supplier type."))
             return
         r = r[r.index.get_level_values("nature") == nature]
-        st.caption(
-            t(
-                "成品厂使用终端客户信号。物料供应商使用收货厂 IQC 与零部件反馈。无供应商标识的记录只保留在来源明细。",
-                "FG uses terminal customer signals. Materials use receiving-factory IQC and component NC. Unattributed records stay in source detail.",
-            )
-        )
-    else:
-        st.caption(
-            t(
-                "同一 Community 内按型号或零件汇总，覆盖所有相关供应商。",
-                "Grouped by community and model or component across suppliers.",
-            )
-        )
     if r.empty:
+        listing.list_title(title, t, kind, 0, 0)
         st.info(t("当前范围没有可排名的记录。", "No identified entities in scope."))
         return
     cap, limited = analysis.coverage(r, kind, c)
@@ -750,14 +749,31 @@ def ranking(kind, f, ranks, c, t):
         d["Signal"] = np.where(d.nature == "FG", "Customer", "FG IQC / Component")
     else:
         d["Name"] = r.index.map(f[f.name.ne("")].groupby(m.KEYS[kind]).name.first())
-    a, b = st.columns([2, 1], vertical_alignment="center")
-    a.markdown(
-        t(
-            f"**{len(d):,} 项 · {int(r.High.sum())} 项高风险**　选中行查看证据",
-            f"**{len(d):,} total · {int(r.High.sum())} high risk**　Select a row for evidence",
+    if kind == "Product":
+        options = ["all", "FG", "CPT"]
+        st.session_state.rp_product_type = st.session_state.get("rp_product_type") or "all"
+        item = (
+            typ.segmented_control(
+                t("产品类型", "Item type"),
+                options,
+                format_func=lambda v: {"all": t("全部", "All"), "FG": t("成品", "FG"), "CPT": t("物料", "CPT")}[
+                    v
+                ],
+                default=None,
+                key="rp_product_type",
+                width="stretch",
+                label_visibility="collapsed",
+            )
+            or "all"
         )
-    )
-    mode = b.selectbox(
+        if item != "all":
+            visible = pd.MultiIndex.from_frame(f.loc[f.nature.eq(item), m.KEYS[kind]])
+            d = d.loc[r.index.isin(visible)]
+            nature = item
+    listing.list_title(title, t, kind, len(d), int(d.High.sum()))
+    limited_count = int(limited.values[d.index].sum())
+    unscored_count = int(d.Score.isna().sum())
+    mode = status.selectbox(
         t("风险筛选", "Risk filter"),
         ["all", "high", "limited", "validate"],
         label_visibility="collapsed",
@@ -770,63 +786,31 @@ def ranking(kind, f, ranks, c, t):
         key="rp_status_" + kind,
     )
     if mode != "all":
-        d = d.loc[{"high": d.High, "limited": limited.values | d.Score.isna(), "validate": d.Validation}[mode]]
+        d = d.loc[
+            {"high": d.High, "limited": limited.values[d.index] | d.Score.isna(), "validate": d.Validation}[
+                mode
+            ]
+        ]
     if d.empty:
         st.info(t("没有符合此状态的对象。", "No entities with this status."))
         return
     cols = [identity, "Risk", "Score", "Confidence"] + (
         ["Top source", "Signals"] if kind == "Supplier" else ["Top defect", "Suppliers"]
     )
-    display = d[cols].round(2)
-
-    def status_color(v):
-        if v in (t("安全 / 法规", "Safety / legal"), t("高风险", "High risk")):
-            return "background-color:#fff1ef;color:#b63729"
-        if v == t("待验证", "Validate"):
-            return "background-color:#fff8e9;color:#925709"
-        return "color:#52647d"
-
-    display = display.style.map(status_color, subset=["Risk"])
-    event = table(
-        display,
-        height=min(318, 39 + 35 * len(d)),
-        on_select="rerun",
-        selection_mode="single-row",
-        key=f"rp_rank_{kind}_{st.session_state.get('rp_click', 0)}_{c['version']}_{mode}",
-        column_config={
-            identity: st.column_config.TextColumn(
-                t("供应商", "Supplier") if kind == "Supplier" else t("型号 / 零件", "Model / part"),
-                width=145,
-            ),
-            "Risk": t("状态", "Status"),
-            "Score": st.column_config.NumberColumn(
-                t("风险分", "Risk"),
-                format="%.1f",
-                help=f"{c['id']} · v{c['version']}",
-            ),
-            "Confidence": st.column_config.NumberColumn(t("置信度", "Confidence"), format="%.1f%%"),
-            "Top source": t("主要异常", "Top alert"),
-            "Signals": t("异常组", "Groups"),
-            "Top defect": t("主要疵点", "Top defect"),
-            "Suppliers": t("涉及工厂", "Suppliers"),
-        },
+    if order != "default":
+        d = d.sort_values(order, ascending=up, kind="stable", na_position="last")
+    export.download_button(
+        t("导出排名", "Download ranking"),
+        csv_export(d[cols + ["community", "Rule ID"]].round(2)),
+        ("DEMO_" if st.session_state.get("report_dataset") else "") + kind + "_ranking.csv",
+        "text/csv",
+        key="rp_download_rank",
+        on_click="ignore",
     )
-    if event.selection.rows:
-        idx = event.selection.rows[0]
-        if idx < len(d):
-            st.session_state.pop("rp_section", None)
-            go_to("evidence", kind, r.index[d.index[idx]])
-            st.rerun()
-    if limited.any() or r.Score.isna().any():
-        st.caption(
-            t(
-                f"评分受限 {limited.sum():,} 项 · 现有来源即使满分也达不到分数门槛。另有 {r.Score.isna().sum():,} 项无评分。",
-                f"{limited.sum():,} cannot reach the score threshold with current coverage. {r.Score.isna().sum():,} unscored.",
-            )
-        )
+    listing.show_list(t, kind, d, r.index, order, up, mode, nature, go_to)
     a, b = st.columns(2)
     with a:
-        top = d.head(10)
+        top = d.sort_index().head(10)
         by_score, by_heat = st.tabs(
             [t("风险分贡献", "Risk contributions"), t("来源风险热图", "Source risk heatmap")]
         )
@@ -889,6 +873,28 @@ def ranking(kind, f, ranks, c, t):
             )
             weekly(subset(f, kind, key), t, "rp_supplier_trend", c)
     with st.expander(t("评分规则和加权贡献", "Rules and weighted contributions")):
+        st.write(meta)
+        if kind == "Supplier":
+            st.write(
+                t(
+                    "成品厂使用终端客户信号。物料供应商使用收货厂 IQC 与零部件反馈。无供应商标识的记录仅保留在来源明细。",
+                    "FG uses terminal customer signals. Materials use receiving-factory IQC and component NC. Unattributed records stay in source detail.",
+                )
+            )
+        else:
+            st.write(
+                t(
+                    "同一 Community 内按型号或零件汇总，覆盖所有相关供应商。",
+                    "Grouped by community and model or component across suppliers.",
+                )
+            )
+        if limited_count or unscored_count:
+            st.write(
+                t(
+                    f"评分受限 {limited_count:,} 项，现有来源即使满分也达不到分数门槛。另有 {unscored_count:,} 项无评分。",
+                    f"{limited_count:,} cannot reach the score threshold with current coverage. {unscored_count:,} unscored.",
+                )
+            )
         explanation(c, kind, t)
         table(
             d[
@@ -1322,6 +1328,11 @@ def render(root, events, t):
             "rp_entity",
             "rp_status_Supplier",
             "rp_status_Product",
+            "rp_product_type",
+            "rp_asc_Product",
+            "rp_asc_Supplier",
+            "rp_order_Product",
+            "rp_order_Supplier",
             "rp_all_cols",
             "rp_find_trace",
         ):
@@ -1355,7 +1366,8 @@ def render(root, events, t):
                     args=(name,),
                     use_container_width=True,
                 )
-        selected, view = filters(all_data, t, page)
+        tools = listing.list_tools(t, page.title()) if page in ("supplier", "product") else None
+        selected, view = filters(all_data, t, page, tools)
         profiles = st.session_state.setdefault("rp_profiles", [m.defaults()])
         c = m.active_profile(profiles, selected, today)
         badge = (t("演示", "Demo") if demo else t("文件快照", "Snapshot")) + f" · {c['id']} v{c['version']}"
@@ -1365,6 +1377,8 @@ def render(root, events, t):
             settings(c, profiles, selected, t)
             return
         if view.empty:
+            if tools:
+                listing.list_title(tools[0], t, page.title(), 0, 0)
             st.info(t("该组合没有数据，请调整筛选。", "No matching records. Adjust your filters."))
             return
         f, a, gaps, ranks = m.analyze(view, c)
@@ -1386,22 +1400,16 @@ def render(root, events, t):
             if f.date.notna().any()
             else t("无日期", "Undated")
         )
-        header(
-            title,
-            t(
-                f"置信度 {a.Confidence:.1f}%"
-                + (" · 待验证" if a.Confidence < c["low"] else "")
-                + f"　·　{period}",
-                f"Confidence {a.Confidence:.1f}%"
-                + (" · Validate" if a.Confidence < c["low"] else "")
-                + f"　·　{period}",
-            ),
-            badge,
-        )
+        info = t(f"置信度 {a.Confidence:.1f}%", f"Confidence {a.Confidence:.1f}%")
+        if a.Confidence < c["low"]:
+            info += t(" · 待验证", " · Validate")
+        if tools:
+            ranking(page.title(), f, ranks, c, t, tools, "　·　".join([info, period, badge]))
+            return
+        if page != "overview":
+            header(title, info, period)
         if page == "overview":
             overview(f, a, ranks, c, t)
-        elif page in ("supplier", "product"):
-            ranking(page.title(), f, ranks, c, t)
         elif page == "evidence":
             evidence(f, ranks, c, t)
         else:
