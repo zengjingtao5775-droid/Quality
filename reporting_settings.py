@@ -9,6 +9,9 @@ import pandas as pd
 import streamlit as st
 
 import reporting_metrics as m
+import reporting_views as views
+
+SETTINGS_UI_VERSION = "report-lists-v2"
 
 STATUS = ["Active", "Draft", "Retired"]
 STATES = ["Open", "In progress", "Verifying", "Closed"]
@@ -27,6 +30,9 @@ def validate_action(row):
 
 
 def backup(t):
+    st.write(
+        t("仅保存在本次会话中。导出备份后可在其他会话继续。", "Session only. Export a backup to resume later.")
+    )
     demo = st.session_state.get("report_dataset", False)
     packet = {
         "demo": demo,
@@ -119,7 +125,7 @@ def tracker(f, ranks, t):
         st.info(t("当前范围暂无行动。", "No actions in scope."))
         return
     frame = pd.DataFrame(entries).sort_values(["Overdue", "Due date"], ascending=[False, True])
-    a, b = st.columns([2, 1])
+    a, b = st.columns([2, 1], vertical_alignment="center")
     a.markdown(
         t(
             f"**未关闭 {frame.Status.ne('Closed').sum()}　·　逾期 {frame.Overdue.sum()}**",
@@ -143,36 +149,24 @@ def tracker(f, ranks, t):
                 mode
             ]
         ]
-    st.caption(
-        t(
-            "选择一行可直接更新行动。列表包含当前筛选范围内的所有供应商与产品。",
-            "Select a row to edit. The list includes all suppliers and products in scope.",
-        )
-    )
-    if len(frame):
-        selected = st.dataframe(
-            frame[["Entity", "CC", "Owner", "Action", "Due date", "Status", "Overdue"]],
-            hide_index=True,
-            width="stretch",
-            on_select="rerun",
-            selection_mode="single-row",
-            key="rp_track_" + str(st.session_state.get("rp_action_rev", 0)),
-            column_config={
-                "Entity": t("对象", "Entity"),
-                "Owner": t("负责人", "Owner"),
-                "Action": t("行动", "Action"),
-                "Due date": t("截止日期", "Due date"),
-                "Status": t("状态", "Status"),
-                "Overdue": t("逾期", "Overdue"),
-            },
-        )
-        if selected.selection.rows:
-            item = frame.iloc[selected.selection.rows[0]]
+    if not frame.empty:
+
+        def open_item(item):
             category, *entity = json.loads(item.key)
             st.session_state.rp_pending = (category, tuple(entity))
             st.session_state.rp_pending_action = int(item.i)
             st.session_state.rp_action_rev = st.session_state.get("rp_action_rev", 0) + 1
-            st.rerun()
+
+        views.records(
+            frame,
+            t,
+            "tracker",
+            t("行动清单", "Actions"),
+            ["Entity", "Action", "Due date", "Status", "Owner"],
+            action=open_item,
+        )
+    else:
+        st.info(t("当前筛选下没有行动。", "No matching actions."))
     with st.expander(t("备份管理", "Backup")):
         backup(t)
 
@@ -181,12 +175,6 @@ def actions(kind, entity, t):
     key = json.dumps([kind, *entity], ensure_ascii=False)
     store = st.session_state.setdefault("rp_actions", {})
     rows = store.get(key, [])
-    st.caption(
-        t(
-            "跟进记录按对象保存在本次会话。导出后可在下次会话导入。",
-            "Actions are stored by entity for this session. Export to resume in another session.",
-        )
-    )
     if "rp_saved_action" in st.session_state:
         st.success(st.session_state.pop("rp_saved_action"))
     if rows:
@@ -194,8 +182,19 @@ def actions(kind, entity, t):
         frame["Overdue"] = frame["Due date"].lt(datetime.now(ZONE).date().isoformat()) & frame.Status.ne(
             "Closed"
         )
-        st.dataframe(
-            frame[["Owner", "Action", "Due date", "Status", "Overdue"]], hide_index=True, width="stretch"
+        frame["i"] = range(len(frame))
+
+        def edit_item(item):
+            st.session_state.rp_pending_action = int(item.i)
+            st.session_state.rp_action_rev = st.session_state.get("rp_action_rev", 0) + 1
+
+        views.records(
+            frame,
+            t,
+            "actions",
+            t("行动", "Actions"),
+            ["Action", "Owner", "Due date", "Status"],
+            action=edit_item,
         )
     rev = st.session_state.get("rp_action_rev", 0)
     current_action = st.session_state.pop("rp_pending_action", -1)
@@ -216,7 +215,12 @@ def actions(kind, entity, t):
             t("截止日期", "Due date"),
             date.fromisoformat(current["Due date"]) if current else datetime.now(ZONE).date(),
         )
-        status = c.selectbox(t("状态", "Status"), STATES, index=STATES.index(current.get("Status", "Open")))
+        status = c.selectbox(
+            t("状态", "Status"),
+            STATES,
+            index=STATES.index(current.get("Status", "Open")),
+            format_func=lambda k: views.display("Status", k, t),
+        )
         cause = st.text_input(t("根因", "Root cause"), current.get("Root cause", ""), max_chars=1000)
         action = st.text_area(t("行动", "Action"), current.get("Action", ""), height=90, max_chars=1500)
         condition = st.text_input(
@@ -247,12 +251,6 @@ def actions(kind, entity, t):
 
 
 def settings(c, profiles, selected, t):
-    label = t("演示数据", "Demo data") if st.session_state.get("report_dataset") else t("文件快照", "Snapshot")
-    st.caption(
-        label
-        + f"　·　{c['id']} v{c['version']}　·　"
-        + t("保存后仅在当前会话生效，可导出复用。", "Changes apply to this session. Export to reuse.")
-    )
     if "rp_notice" in st.session_state:
         st.success(st.session_state.pop("rp_notice"))
 
@@ -272,7 +270,7 @@ def settings(c, profiles, selected, t):
     possible = {k: selected[k][0] for k in m.SCOPE if len(selected.get(k, [])) == 1}
     with st.form("rp_settings_" + batch):
         a, b = st.columns([3, 1], vertical_alignment="center")
-        a.caption(t("每行权重合计需为 100%", "Each weight row must total 100%"))
+        a.markdown(t("**编辑规则**", "**Edit rules**"))
         submit = b.form_submit_button(
             t("保存新版本", "Save new version"), type="primary", use_container_width=True
         )
@@ -324,15 +322,6 @@ def settings(c, profiles, selected, t):
             )
 
         with weights_tab:
-            weights = pd.DataFrame(
-                [v["weights"][k] for k in m.KEYS], index=list(m.KEYS), columns=m.GROUPS, dtype=float
-            )
-            values = st.data_editor(weights, width="stretch", key="rweights_" + batch)
-            conf = st.data_editor(
-                pd.DataFrame([v["weights"]["Confidence"]], index=["Confidence"], columns=m.CONF, dtype=float),
-                width="stretch",
-                key="rconf_" + batch,
-            )
             a, b, d = st.columns(3)
             v["high"] = a.number_input(t("供应商高风险分", "Supplier high risk"), 0.1, 100.0, float(v["high"]))
             v["product_high"] = b.number_input(
@@ -348,57 +337,93 @@ def settings(c, profiles, selected, t):
             v["override"] = st.checkbox(
                 t("涉及安全或法规风险直接判为高风险", "Safety or legal issues trigger high risk"), v["override"]
             )
+            for target, title in [
+                ("Supplier", t("供应商权重", "Supplier weights")),
+                ("Product", t("产品权重", "Product weights")),
+                ("Confidence", t("置信度权重", "Confidence weights")),
+            ]:
+                labels = [t(views.GROUPS_ZH[g], g) for g in m.GROUPS]
+                if target == "Confidence":
+                    labels = [
+                        t("完整率", "Completeness"),
+                        t("可追溯率", "Traceability"),
+                        t("覆盖率", "Coverage"),
+                        t("时效达标率", "Freshness"),
+                    ]
+                with st.expander(title + t(" · 合计 100%", " · total 100%")):
+                    for i, col in enumerate(st.columns(4)):
+                        v["weights"][target][i] = col.number_input(
+                            labels[i] + " %",
+                            0.0,
+                            100.0,
+                            float(v["weights"][target][i]),
+                            key=f"rweights_{batch}_{target}_{i}",
+                        )
         with rules_tab:
-            st.caption(
-                t(
-                    "支持固定阈值、历史周均值加标准差倍数、当前筛选范围内的 Community 分位数、相邻周增量和严重性标记。历史周少于两周时不计算基线。",
-                    "Use fixed thresholds, prior weekly mean plus σ, filtered community percentile, weekly change or severity. Baselines require two prior weeks.",
-                )
-            )
-            rules = pd.DataFrame.from_dict(v["rules"], orient="index").rename_axis("metric").reset_index()
-            rules.insert(0, "Group", [m.METRICS[k][0] for k in rules.metric])
-            editor = st.data_editor(
-                rules,
-                width="stretch",
-                hide_index=True,
-                disabled=["metric", "Group"],
-                key="rrules_" + batch,
-                height=325,
-                column_config={
-                    "mode": st.column_config.SelectboxColumn(options=m.MODES, required=True),
-                    "operator": st.column_config.SelectboxColumn(options=[">=", ">"], required=True),
-                },
-            )
+            for group in m.GROUPS:
+                with st.expander(t(views.GROUPS_ZH[group], group)):
+                    for metric, (source, _) in m.METRICS.items():
+                        if source != group:
+                            continue
+                        rule = v["rules"][metric]
+                        prefix = f"rrules_{batch}_{metric}_"
+                        name = t(views.METRICS_ZH[metric], metric)
+                        mode, op, limit, advanced = st.columns(
+                            [2.2, 1, 1.45, 1.35], gap="small", vertical_alignment="bottom"
+                        )
+                        rule["mode"] = mode.selectbox(
+                            name,
+                            m.MODES,
+                            index=m.MODES.index(rule["mode"]),
+                            format_func=lambda x: t(views.MODES_ZH[x], x),
+                            key=prefix + "mode",
+                        )
+                        rule["operator"] = op.selectbox(
+                            t("条件", "Test"),
+                            [">=", ">"],
+                            index=int(rule["operator"] == ">"),
+                            format_func=lambda x: "≥" if x == ">=" else x,
+                            key=prefix + "operator",
+                        )
+                        unit = " %" if metric.endswith(" %") else " pp" if metric == "Gap pp" else ""
+                        rule["threshold"] = limit.number_input(
+                            t("阈值", "Limit") + unit,
+                            value=float(rule["threshold"]),
+                            key=prefix + "threshold",
+                            format="%g",
+                        )
+                        with advanced.popover(t("动态参数", "Advanced"), use_container_width=True):
+                            rule["weeks"] = st.number_input(
+                                t("历史周数", "Weeks"), 2, 104, int(rule["weeks"]), key=prefix + "weeks"
+                            )
+                            rule["sigma"] = st.number_input(
+                                t("标准差倍数", "Sigma"), 0.0, 10.0, float(rule["sigma"]), key=prefix + "sigma"
+                            )
+                            rule["percentile"] = st.number_input(
+                                t("分位数", "Percentile"),
+                                value=float(rule["percentile"]),
+                                key=prefix + "percentile",
+                            )
         with fields_tab:
-            st.caption(
-                t(
-                    "字段名以空格分隔。每次保存同步更新卡片提示、置信度和证据表。",
-                    "Space-separated field names. Saving updates card tooltips, confidence and evidence.",
-                )
-            )
-            with st.expander(t("可用字段", "Available fields")):
-                st.code(" ".join(m.FIELDS), language=None, wrap_lines=True)
-            required = st.data_editor(
-                pd.DataFrame({"Source": list(v["required"]), "Fields": list(v["required"].values())}),
-                hide_index=True,
-                width="stretch",
-                disabled=["Source"],
-                key="rrequired_" + batch,
-                height=210,
-                column_config={"Fields": st.column_config.TextColumn(width="large", required=True)},
-            )
             for col, nature in zip(st.columns(2), ("FG", "CPT")):
                 choices = col.multiselect(
                     nature + " · " + t("预期来源", "Expected sources"),
                     m.SOURCES,
                     default=[k for k in m.SOURCES if k in m.expected(v["expected"][nature])],
                 )
-                v["expected"][nature] = " ".join(choices)
+                if set(choices) != m.expected(v["expected"][nature]):
+                    v["expected"][nature] = " ".join(choices)
+            for source in m.SOURCES:
+                with st.expander(views.display("source", source, t)):
+                    fields = st.multiselect(
+                        t("必填字段", "Required fields"),
+                        m.FIELDS,
+                        default=v["required"][source].split(),
+                        format_func=lambda x: views.column(x, t),
+                        key="rrequired_" + source + "_" + batch,
+                    )
+                    v["required"][source] = " ".join(fields)
         if submit:
-            v["weights"] = {k: values.loc[k].tolist() for k in m.KEYS}
-            v["weights"]["Confidence"] = conf.iloc[0].tolist()
-            v["rules"] = editor.drop(columns="Group").set_index("metric").to_dict("index")
-            v["required"] = dict(zip(required.Source, required.Fields))
             v["version"] = len(ids) + 1
             try:
                 m.validate(v)
@@ -409,16 +434,16 @@ def settings(c, profiles, selected, t):
                 st.session_state.rp_notice = t("已保存版本 ", "Saved version ") + str(v["version"])
                 st.rerun()
     with st.expander(t("版本历史", "Version history")):
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {k: v[k] for k in ("version", "id", "owner", "status", "start", "end")}
-                    | {"scope": str(v["scope"])}
-                    for v in profiles
-                ]
-            ),
-            hide_index=True,
-            width="stretch",
+        history = pd.DataFrame(
+            [
+                {k: v[k] for k in ("version", "id", "owner", "status", "start", "end")}
+                | {
+                    "scope": " · ".join(f"{k} {value}" for k, value in v["scope"].items())
+                    or t("全局", "Global")
+                }
+                for v in profiles
+            ]
         )
+        views.records(history, t, "versions", t("版本", "Versions"), ["version", "id", "owner", "status"])
     with st.expander(t("导出与导入", "Export & import")):
         backup(t)

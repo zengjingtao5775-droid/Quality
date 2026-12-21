@@ -21979,9 +21979,12 @@ def render_unified_dashboard():
     mode = graph_mode()
     page = render_quality_navigation(t, include_graph=bool(mode))
     if page == "reporting":
+        import reporting_settings
         import reporting_ui
+        if getattr(reporting_settings, "SETTINGS_UI_VERSION", None) != "report-lists-v2":
+            importlib.reload(reporting_settings)
         # A warm Cloud worker can retain old Python modules while serving the new CSS.
-        if getattr(reporting_ui, "REPORTING_UI_VERSION", None) != "trace-summary-v1":
+        if getattr(reporting_ui, "REPORTING_UI_VERSION", None) != "report-lists-v2":
             importlib.reload(reporting_ui)
         render_unified_header(include_data_map=False)
         events = None

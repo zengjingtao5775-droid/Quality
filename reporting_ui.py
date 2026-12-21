@@ -14,9 +14,11 @@ import reporting_analysis as analysis
 import reporting_list as listing
 import reporting_metrics as m
 import reporting_trace
+import reporting_views as views
 from reporting_sources import SOURCES, build_evidence, inputs
+from reporting_views import csv_export
 
-REPORTING_UI_VERSION = "trace-summary-v1"
+REPORTING_UI_VERSION = "report-lists-v2"
 BLUE, GREEN, RED = "#2855c5", "#087c70", "#c44435"
 COLORS = [BLUE, "#128478", "#e09b37", "#8366bf"]
 FILTERS = ("dpp", "community", "cc", "model", "supplier", "nature", "family", "process", "source", "role")
@@ -44,10 +46,6 @@ def load(root, signature, today, _events):
 
 def fmt(value, suffix="%", digits=2):
     return "—" if pd.isna(value) else f"{value:,.{digits}f}{suffix}"
-
-
-def table(data, **kwargs):
-    return st.dataframe(data, width="stretch", hide_index=True, **kwargs)
 
 
 def chart(fig, height=300, **kwargs):
@@ -357,46 +355,41 @@ def overview(f, a, ranks, c, t):
 
 
 def confidence_view(f, a, gaps, c, t):
-    for col, name, weight, label in zip(
-        st.columns(4),
-        m.CONF,
-        c["weights"]["Confidence"],
-        [
-            t("必填完整率", "Mandatory"),
-            t("可追溯率", "Traceability"),
-            t("来源覆盖率", "Coverage"),
-            t("时效达标率", "Freshness"),
-        ],
-    ):
-        col.metric(label, fmt(a[name], "%", 1), help=f"{weight}% × {a[name]:.2f}%")
-        col.progress(min(1.0, max(0.0, a[name] / 100)))
-        col.caption(
-            t(
-                f"权重 {weight:g}% · 缺口 {(100 - a[name]) * weight / 100:.2f} 分",
-                f"Weight {weight:g}% · {(100 - a[name]) * weight / 100:.2f} pts lost",
-            )
-        )
-    st.caption(
-        t(
-            f"追溯需供应商、订单或工单和产品标识。来源覆盖率按供应商平均。时效按最近 {c['sla']} 天计算。目标 {c['target']:g}%，低于 {c['low']:g}% 需验证。",
-            f"Trace requires supplier, order and product. Coverage averages across suppliers. SLA {c['sla']} days. Target {c['target']:g}%, validate below {c['low']:g}%.",
-        )
+    health = analysis.source_health(f, c).sort_values("Loss (pts)", ascending=False)
+    topics = [
+        t("必填完整率", "Completeness"),
+        t("可追溯率", "Traceability"),
+        t("来源覆盖率", "Source coverage"),
+        t("时效达标率", "Freshness"),
+    ]
+    values = pd.DataFrame(
+        {"Dimension": topics, "Level": [a[k] for k in m.CONF], "Weight": c["weights"]["Confidence"]}
     )
-    st.markdown(t("**按来源查看影响**", "**Impact by source**"))
-    table(analysis.source_health(f, c).round(2))
-    st.caption(
-        t(
-            "扣分按必填、追溯和时效分摊。来源覆盖率单独按对象计算。",
-            "Loss covers mandatory fields, trace and freshness. Coverage is assessed separately per entity.",
-        )
+    values["Loss (pts)"] = (100 - values.Level) * values.Weight / 100
+    views.records(
+        values.round(2),
+        t,
+        "confidence",
+        t("置信度构成", "Confidence"),
+        ["Dimension", "Level", "Weight", "Loss (pts)"],
     )
+    with st.expander(t("各来源扣分", "Loss by source")):
+        views.records(
+            health.round(2), t, "health", t("来源", "Sources"), ["source", "Rows", "Missing", "Loss (pts)"]
+        )
     if not gaps.empty:
         gaps = gaps.copy()
         gaps["Confidence cost (pts)"] = (
             gaps.Missing / f.required_count.sum() * c["weights"]["Confidence"][0]
         ).round(3)
-        with st.expander(t("缺失字段与扣分", "Missing fields and penalties")):
-            table(gaps.sort_values("Missing", ascending=False), height=310)
+        with st.expander(t("缺失字段", "Missing fields")):
+            views.records(
+                gaps.sort_values("Missing", ascending=False),
+                t,
+                "missing",
+                t("缺失字段", "Missing fields"),
+                ["Source", "Field", "Missing", "Confidence cost (pts)"],
+            )
 
 
 def pareto(d, t, key):
@@ -467,15 +460,17 @@ def details(page, f, a, gaps, c, t, ranks):
     if page == "confidence":
         confidence_view(f, a, gaps, c, t)
     elif page == "period":
-        table(m.period_table(f))
-        st.caption(
-            t(
-                "Days 为距系统今日的天数。周数据以周一代表，无日期的 N0 快照保留在总数内。异常未来日期不参与时间计算。",
-                "Days since last record. Weekly data uses Monday. Undated N0 snapshots remain in totals. Future dates excluded from periods.",
-            )
+        views.records(
+            m.period_table(f), t, "periods", t("数据覆盖期", "Data periods"), ["source", "Start", "End", "Rows"]
         )
         if f.flag.ne("").any():
-            table(f.loc[f.flag.ne(""), ["file", "sheet", "row", "raw_date", "flag"]])
+            views.records(
+                f.loc[f.flag.ne(""), ["file", "sheet", "row", "raw_date", "flag"]],
+                t,
+                "bad_dates",
+                t("日期异常", "Date issues"),
+                ["sheet", "row", "raw_date", "flag"],
+            )
     elif d.empty:
         st.info(t("此范围没有该来源的记录。", "No such records in this selection."))
     else:
@@ -485,14 +480,16 @@ def details(page, f, a, gaps, c, t, ranks):
             "customer": ["PPM", "NC qty", "Returns", "NQC"],
             "machine": ["Stability %", "Machine NG %", "Drift %", "Lab fail %"],
         }[page]
-        views = {"All": d, **m.time_views(primary_measure(d, page))}
-        stats = pd.DataFrame({k: m.kpis(v).reindex(fields) for k, v in views.items()}).T
-        stats["Rows"] = [len(v) for v in views.values()]
-        stats["Through"] = [str(v.date.max().date()) if v.date.notna().any() else "—" for v in views.values()]
+        period_views = {"All": d, **m.time_views(primary_measure(d, page))}
+        stats = pd.DataFrame({k: m.kpis(v).reindex(fields) for k, v in period_views.items()}).T
+        stats["Rows"] = [len(v) for v in period_views.values()]
+        stats["Through"] = [
+            str(v.date.max().date()) if v.date.notna().any() else "—" for v in period_views.values()
+        ]
         if page == "machine":
             stats["Blocked %"] = [
                 (lambda x: 100 * x.NG.sum() / x.Batches.sum() if len(x) else np.nan)(analysis.blocking(v))
-                for v in views.values()
+                for v in period_views.values()
             ]
             stats = stats.drop(columns=["Rows"])
         stats = stats.rename(
@@ -516,9 +513,10 @@ def details(page, f, a, gaps, c, t, ranks):
                 "Gap pp": t("差距 pp", "Gap pp"),
                 "Machine NG %": t("设备 NG %", "NG %"),
                 "Returns": t("退货数", "Returns"),
+                "NC qty": t("不合格数", "NC qty"),
             },
         )
-        table(stats.round(2).rename_axis(t("周期", "Period")).reset_index())
+        views.period_comparison(stats.round(2), t)
         inspect, trends, records = st.tabs(
             [t("异常分析", "Exceptions"), t("趋势与疵点", "Trends & defects"), t("原始记录", "Records")]
         )
@@ -534,19 +532,21 @@ def details(page, f, a, gaps, c, t, ranks):
                     )
                 else:
                     bad = pairs[pairs.Disagree]
-                    st.markdown(
-                        t(
-                            f"**同单结论不一致　{len(bad)} / {len(pairs)}**　按供应商、PO 和型号配对",
-                            f"**{len(bad)} of {len(pairs)} decisions differ**　Matched by supplier, PO and model",
-                        )
-                    )
                     if len(bad):
-                        table(
+                        views.records(
                             bad.drop(columns="Disagree").replace(
                                 {"Factory": {0: "Pass", 1: "Fail"}, "Decathlon": {0: "Pass", 1: "Fail"}}
                             ),
-                            height=min(215, 39 + 35 * len(bad)),
+                            t,
+                            "aql_pairs",
+                            t(
+                                f"同单结论不一致 · 共 {len(pairs):,} 对",
+                                f"Disagreements in {len(pairs):,} pairs",
+                            ),
+                            ["supplier", "po", "Factory", "Decathlon"],
                         )
+                    else:
+                        st.success(t(f"{len(pairs):,} 对同单结论一致", f"All {len(pairs):,} pairs agree"))
                 rows = []
                 for (supplier, source), group in d.groupby(["supplier", "inspection"]):
                     k = m.kpis(group)
@@ -559,96 +559,81 @@ def details(page, f, a, gaps, c, t, ranks):
                             "Defect %": k["AQL defect %"],
                         }
                     )
-                table(pd.DataFrame(rows).round(2), height=min(285, 39 + 35 * len(rows)))
-                st.caption(
-                    t(
-                        "Gap 为总体通过率差，单位为百分点。同单比较排除缺少标识或同一方结论冲突的记录。",
-                        "Gap is the overall pass-rate difference in pp. Pairing excludes missing keys and conflicting decisions within one party.",
-                    )
+                views.records(
+                    pd.DataFrame(rows).round(2),
+                    t,
+                    "inspectors",
+                    t("按检验方对比", "By inspector"),
+                    ["Supplier", "Inspector", "Pass %", "Defect %"],
                 )
             if page == "factory":
                 alerts = analysis.process_alerts(d)
                 if not alerts.empty:
-                    st.markdown(
-                        t(
-                            f"**{int(alerts.Alert.sum())} 个工序组合超出历史范围**",
-                            f"**{int(alerts.Alert.sum())} process combinations above baseline**",
-                        )
-                    )
-                    st.caption(
-                        t(
-                            "各组合最近一周与前一周对比。上限取此前 12 周均值加两倍标准差，至少需两周历史。仅作诊断。",
-                            "Latest vs prior week, in pp. Diagnostic limit uses the prior 12 weeks’ mean plus 2σ, requiring two weeks.",
-                        )
-                    )
-                    table(
+                    views.records(
                         alerts[
-                            ["supplier", "process", "line", "model", "Rate %", "Δ pp", "Upper %", "Alert"]
+                            ["supplier", "model", "process", "line", "Rate %", "Δ pp", "Upper %", "Alert"]
                         ].round(2),
-                        height=min(265, 39 + 35 * len(alerts)),
+                        t,
+                        "production",
+                        t(
+                            f"{int(alerts.Alert.sum())} 个工序组合超出历史上限",
+                            f"{int(alerts.Alert.sum())} above baseline",
+                        ),
+                        ["supplier", "process", "Rate %", "Upper %"],
                     )
-                with st.expander(t("检验量与独立返工单", "Volumes and unpaired rework")):
-                    table(
+                with st.expander(t("检验量与返工单", "Inspection & rework volumes")):
+                    volumes = (
                         d.groupby(["supplier", "source"])[["inspected", "defects", "rework"]]
                         .sum(min_count=1)
                         .reset_index()
                     )
-                st.caption(
-                    t(
-                        "返工率只计同一记录上有检验数量的返工。未配对记录单列。",
-                        "Rework rates use only matched inspection counts. Standalone reports are separate.",
+                    views.records(
+                        volumes,
+                        t,
+                        "volumes",
+                        t("检验与返工", "Inspection & rework"),
+                        ["supplier", "source", "inspected", "rework"],
                     )
-                )
             if page == "customer":
                 _, n, total, qty = m.component_ppm(d)
-                st.caption(
-                    t(
-                        f"物料 PO 匹配 {n:,}/{total:,} 条 · 订单量 {qty:,.0f}。缺分母时保留 NC 与 NQC。",
-                        f"{n:,}/{total:,} component rows matched · {qty:,.0f} ordered. NC and NQC cover missing denominators.",
-                    )
-                )
                 z = analysis.priority(d)
                 if not z.empty:
-                    st.markdown(
-                        t(
-                            f"**安全或法规 {z.alarm.sum()}　·　缺货 {z.short.sum()}**",
-                            f"**Safety or legal {z.alarm.sum()}　·　Shortage {z.short.sum()}**",
-                        )
-                    )
-                    table(
+                    views.records(
                         z[["Severity", "supplier", "model", "defect", "nc", "nqc", "decision"]],
-                        height=min(285, 39 + 35 * len(z)),
+                        t,
+                        "customer_priority",
+                        t(
+                            f"安全或法规 {z.alarm.sum()}　缺货 {z.short.sum()}",
+                            f"Safety or legal {z.alarm.sum()} · Shortage {z.short.sum()}",
+                        ),
+                        ["supplier", "model", "Severity", "nqc"],
                     )
                 with st.expander(t("按来源核对金额", "Reconcile NQC")):
-                    table(
+                    st.write(
+                        t(
+                            f"物料订单匹配 {n:,} / {total:,} 条　订单量 {qty:,.0f}",
+                            f"Matched {n:,} / {total:,} component rows · {qty:,.0f} ordered",
+                        )
+                    )
+                    amounts = (
                         d.groupby(["source", d.date.notna().rename("Dated")])[["nc", "nqc", "returns"]]
                         .sum(min_count=1)
                         .reset_index()
                     )
-                    st.caption(
-                        t(
-                            "NQC 优先使用来源金额，演示按 NC 数量 × 单价计算。无日期记录仅计入总数。",
-                            "NQC uses source amounts. Demo uses NC × unit cost. Undated records count only toward totals.",
-                        )
-                    )
+                    views.records(amounts, t, "costs", t("来源", "Sources"), ["source", "Dated", "nc", "nqc"])
             if page == "machine":
                 blocks = analysis.blocking(d)
                 if blocks.empty:
-                    st.caption(
-                        t(
-                            "缺少可用批次，无法计算批次拦截率。",
-                            "Batch blocking is unavailable without identified lots.",
-                        )
-                    )
+                    st.info(t("无可用批次，无法计算拦截率。", "No identified lots to calculate blocking."))
                 else:
-                    st.caption(
-                        t(
-                            "批次拦截率 = 含 NG 的批次 ÷ 有判定的批次。同批多次实测仅计一次。",
-                            "Blocked = batches with any NG / decided batches. Repeated readings count once per batch.",
+                    with st.expander(t("批次拦截明细", "Blocked batches")):
+                        views.records(
+                            blocks.round(2),
+                            t,
+                            "blocks",
+                            t("设备与产线", "Machines and lines"),
+                            ["supplier", "machine" if "machine" in blocks else "line", "model", "Blocked %"],
                         )
-                    )
-                    with st.expander(t("按设备、产线和型号拆分", "Break down by machine, line and model")):
-                        table(blocks.round(2))
                 machine_chart(d, t)
         with trends:
             left, right = st.columns(2)
@@ -883,62 +868,41 @@ def ranking(kind, f, ranks, c, t, tools, meta):
                 key="rp_trend_supplier",
             )
             weekly(subset(f, kind, key), t, "rp_supplier_trend", c)
-    with st.expander(t("评分规则和加权贡献", "Rules and weighted contributions")):
-        st.write(meta)
-        if kind == "Supplier":
-            st.write(
-                t(
-                    "成品厂使用终端客户信号。物料供应商使用收货厂 IQC 与零部件反馈。无供应商标识的记录仅保留在来源明细。",
-                    "FG uses terminal customer signals. Materials use receiving-factory IQC and component NC. Unattributed records stay in source detail.",
-                )
-            )
-        else:
-            st.write(
-                t(
-                    "同一 Community 内按型号或零件汇总，覆盖所有相关供应商。",
-                    "Grouped by community and model or component across suppliers.",
-                )
-            )
-        if limited_count or unscored_count:
-            st.write(
-                t(
-                    f"评分受限 {limited_count:,} 项，现有来源即使满分也达不到分数门槛。另有 {unscored_count:,} 项无评分。",
-                    f"{limited_count:,} cannot reach the score threshold with current coverage. {unscored_count:,} unscored.",
-                )
-            )
-        explanation(c, kind, t)
-        table(
-            d[
-                [identity, "community", "Review", "Source role", "Rule ID", "Rows", "Score cap"]
-                + (["Signal"] if kind == "Supplier" else ["Name"])
-            ].round(2)
+    with st.expander(t("分数明细", "Score details")):
+        fields = [
+            identity,
+            "Score",
+            "Confidence",
+            "Rows",
+            "Score cap",
+            "community",
+            "Review",
+            "Source role",
+            "Rule ID",
+            "Signal" if kind == "Supplier" else "Name",
+            *[g + " pts" for g in m.GROUPS],
+            "Raw",
+        ]
+        views.records(
+            d[fields].round(2),
+            t,
+            "score_" + kind,
+            t("对象评分", "Scores"),
+            [identity, "Score", "Confidence", "Rows"],
         )
-        table(
-            d[
-                [identity] + [g + " pts" for g in m.GROUPS] + ["Raw", "Score", "Confidence", "Rule", "Version"]
-            ].round(2)
+        st.html(
+            reporting_trace.fields_html(
+                [
+                    (t("范围", "Scope"), meta),
+                    (t("评分受限", "Limited"), limited_count),
+                    (t("无评分", "Unscored"), unscored_count),
+                ]
+            )
         )
 
 
 def subset(f, kind, entity):
     return f[(f[m.KEYS[kind]] == list(entity)).all(axis=1)]
-
-
-def explanation(c, kind, t):
-    st.caption(" · ".join(f"{g} {w:g}%" for g, w in zip(m.GROUPS, c["weights"][kind])))
-    st.caption(
-        t(
-            "试算规则采用每组可用指标的最高分。达到阈值为 50 分，2 倍及以上为 100 分，严重性标记按 0 或 100 分。缺失组不补权，全部缺失时无评分。供应商分乘以置信度。",
-            "Trial scoring uses each group's maximum. Threshold = 50, twice threshold = 100 (cap). Severity flags score 0 or 100. No redistribution for missing groups. All missing means no score. Supplier scores include a confidence multiplier.",
-        )
-    )
-    st.caption(
-        t(
-            f"供应商 ≥ {c['high']:g} 分或至少 {c['count']} 组异常，产品 ≥ {c['product_high']:g} 分。安全或法规问题直接判高风险",
-            f"Supplier ≥ {c['high']:g} or ≥ {c['count']} abnormal groups. Product ≥ {c['product_high']:g}. Safety/legal override ",
-        )
-        + (" ✓" if c["override"] else " ✕")
-    )
 
 
 def evidence(f, ranks, c, t, tools, meta):
@@ -981,28 +945,7 @@ def evidence(f, ranks, c, t, tools, meta):
         cc_label = "CC " + cc[0]
     else:
         cc_label = ""
-    reasons = hits.columns[hits.loc[entity]].tolist()
-    text = [t("高风险", "High risk") if row.High else t("未触发高风险规则", "High-risk rule not triggered")]
-    if cc_label:
-        text.append(cc_label)
-    if row.Override:
-        text.append(t("安全或法规问题", "Safety or legal issue"))
-    if row.Validation:
-        text.append(t("需验证数据", "Needs validation"))
     cap, limited = analysis.coverage(r, kind, c)
-    if pd.isna(row.Score):
-        text[0] = t("无可评分证据", "No scorable evidence") if not row.High else text[0]
-    elif limited.loc[entity]:
-        text[0] = t(f"当前证据评分上限 {cap.loc[entity]:.1f}", f"Current score ceiling {cap.loc[entity]:.1f}")
-    if reasons:
-        group_names = [t("生产", "Factory"), "AQL", t("客户", "Customer"), t("设备与实验室", "Machine & lab")]
-        labels = [name for g, name in zip(m.GROUPS, group_names) if row[g + " hit"]]
-        text.append(
-            t(
-                "、".join(labels) + f" 共 {len(reasons)} 个指标异常",
-                f"{len(reasons)} alerts across " + ", ".join(labels),
-            )
-        )
     risk = t("高风险", "High risk") if row.High else t("风险分", "Risk score")
     if row.Override:
         risk = t("安全 / 法规", "Safety / legal")
@@ -1051,67 +994,30 @@ def evidence(f, ranks, c, t, tools, meta):
         actions(kind, entity, t)
     else:
         reporting_trace.render(f, d, entity, t, csv_export)
-    with st.expander(t("评分依据与数据范围", "Score breakdown and data scope")):
-        st.markdown(" · ".join(text))
-        st.caption(meta)
-        amounts = [row[g + " pts"] for g in m.GROUPS]
-        factor = row.Confidence / 100 if kind == "Supplier" else 1
-        detail = pd.DataFrame(
-            {
-                "Source": m.GROUPS,
-                "Risk": [row[g] for g in m.GROUPS],
-                "Weight %": c["weights"][kind],
-                "Points": amounts,
-                "Final pts": np.array(amounts) * factor,
-            }
+    with st.expander(t("评分依据", "Score breakdown")):
+        scores, confidence, scope = st.tabs(
+            [t("风险来源", "Risk sources"), t("数据置信度", "Confidence"), t("数据范围", "Scope")]
         )
-        detail["Contribution %"] = detail.Points * 100 / row.Raw if row.Raw > 0 else np.nan
-        st.markdown(t("**来源贡献**", "**Source contribution**"))
-        if row.Raw > 0:
-            fig = go.Figure()
-            for (_, line), color in zip(
-                detail.dropna(subset=["Points"]).iterrows(),
-                [COLORS[i] for i in detail.index[detail.Points.notna()]],
-            ):
-                if line.Points > 0:
-                    fig.add_bar(
-                        y=[""],
-                        x=[line["Contribution %"]],
-                        name=line.Source,
-                        orientation="h",
-                        marker_color=color,
-                        text=f"{line.Source} {line['Contribution %']:.1f}%",
-                        textposition="inside",
-                        showlegend=False,
-                    )
-            fig.update_layout(barmode="stack", xaxis_visible=False, yaxis_visible=False)
-            chart(fig, 95, key="rp_contrib")
-        table(detail.round(2))
-        explanation(c, kind, t)
-        checks = pd.DataFrame(
-            {
-                "Metric": list(m.METRICS),
-                "Mode": [c["rules"][k]["mode"] for k in m.METRICS],
-                "Value": basis.loc[entity, list(m.METRICS)].values,
-                "Operator": [c["rules"][k]["operator"] for k in m.METRICS],
-                "Threshold": limits.loc[entity, list(m.METRICS)].values,
-                "Abnormal": hits.loc[entity, list(m.METRICS)].values,
-            }
-        )
-        table(checks.sort_values("Abnormal", ascending=False).round(3))
-        _, _, gaps = m.quality_fields(d, c)
-        confidence_view(d, row, gaps, c, t)
-
-
-def csv_export(data):
-    # Prevent spreadsheet programs from treating source descriptions as formulas.
-    out = data.copy()
-    for col in out.select_dtypes(include=["object", "string"]):
-        v = out[col]
-        mask = v.str.match(r"^\s*[=+@-]", na=False)
-        if mask.any():
-            out.loc[mask, col] = "'" + v[mask]
-    return out.to_csv(index=False).encode("utf-8-sig")
+        with scores:
+            st.html(views.score_html(row, kind, basis.loc[entity], limits.loc[entity], hits.loc[entity], c, t))
+        with confidence:
+            _, _, gaps = m.quality_fields(d, c)
+            confidence_view(d, row, gaps, c, t)
+        with scope:
+            st.html(
+                reporting_trace.fields_html(
+                    [
+                        (t("对象", "Entity"), " · ".join(entity)),
+                        ("CC", cc_label.removeprefix("CC ")),
+                        (t("数据范围", "Scope"), meta),
+                        (t("可达最高分", "Score ceiling"), fmt(cap.loc[entity], "", 1)),
+                        (t("异常指标", "Alerts"), int(hits.loc[entity].sum())),
+                        (t("低置信度", "Low confidence"), t("是", "Yes") if row.Validation else t("否", "No")),
+                        (t("时效要求", "Freshness SLA"), t(f"{c['sla']} 天", f"{c['sla']} days")),
+                        (t("置信度目标", "Confidence target"), f"{c['target']:g}%"),
+                    ]
+                )
+            )
 
 
 def raw_table(d, c, t, row=None, supplier_scores=None):
@@ -1122,7 +1028,13 @@ def raw_table(d, c, t, row=None, supplier_scores=None):
     with st.expander(t("明细筛选", "Evidence filters")):
         for i in range(0, len(filters), 4):
             for col, key in zip(st.columns(4), filters[i : i + 4]):
-                choice = col.multiselect(key, sorted(set(d[key]) - {""}), key="rpd_" + key)
+                choice = col.multiselect(
+                    views.column(key, t),
+                    sorted(set(d[key]) - {""}),
+                    key="rpd_" + key,
+                    format_func=lambda x, k=key: views.display(k, x, t),
+                    placeholder=t("全部", "All"),
+                )
                 if choice:
                     d = d[d[key].isin(choice)]
         query = st.text_input(
@@ -1222,40 +1134,16 @@ def raw_table(d, c, t, row=None, supplier_scores=None):
     display = data[cols].sort_values(order, ascending=[k != "Score" for k in order])
     if st.session_state.get("report_dataset"):
         display = display.assign(Dataset="DEMO")
-    st.caption(
-        t(
-            f"共 {len(display):,} 条。列头可排序。分组贡献按对象计算，不可按行相加。",
-            f"{len(display):,} records. Click headers to sort. Group shares refer to the entity and must not be summed over rows.",
-        )
+    identity = (
+        "supplier" if display.supplier.nunique() > 1 else "model" if display.model.nunique() > 1 else "date"
     )
-    full = st.toggle(
-        t("显示全部字段", "All fields"),
-        key="rp_all_cols",
-        help=t(
-            "包含必填字段、规则版本、源文件与日期。疵点候选仅为词典建议。",
-            "Includes mandatory fields, versions, original file and dates. Category candidates are dictionary suggestions.",
-        ),
-    )
-    compact = ["source", "supplier", "model", "defect", "KPI", "result", "row"]
-    table(
-        display if full else display[compact],
-        height=370,
-        column_config={
-            "source": t("来源", "Source"),
-            "supplier": t("供应商", "Supplier"),
-            "model": t("型号", "Model"),
-            "defect": t("疵点", "Defect"),
-            "result": t("结论", "Result"),
-            "row": t("源行号", "Row"),
-        },
-    )
-    st.download_button(
-        t("导出筛选明细", "Export filtered evidence"),
-        csv_export(display),
-        ("DEMO_" if st.session_state.get("report_dataset") else "") + "Quality_evidence.csv",
-        "text/csv",
-        key="rp_csv",
-        on_click="ignore",
+    views.records(
+        display,
+        t,
+        "raw",
+        t("原始证据", "Raw evidence"),
+        ["source", identity, "defect", "result" if display.result.ne("").any() else "KPI"],
+        export_name="Quality_evidence.csv",
     )
 
 
@@ -1308,7 +1196,6 @@ def render(root, events, t):
             "rp_asc_Supplier",
             "rp_order_Product",
             "rp_order_Supplier",
-            "rp_all_cols",
             "rp_find_trace",
             "rp_trace",
             "rp_observation_page",
