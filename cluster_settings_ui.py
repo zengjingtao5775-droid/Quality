@@ -10,13 +10,14 @@ from cluster_weights import (DEFAULTS, DEFAULT_RISK_LEVEL_THRESHOLDS, THRESHOLD_
 from tu_risk_reference import render_tu_scoring_reference
 
 
-CLUSTER_SETTINGS_UI_VERSION = "2026-11-19-v8-default-risk-thresholds"
+CLUSTER_SETTINGS_UI_VERSION = "2026-12-10-v9-reporting"
 
 
 def render_quality_navigation(t, include_graph=False):
     migrate_cluster_defaults(st.session_state)
     links = [
         ("dashboard", t("质量看板", "Dashboard"), ":material/dashboard:"),
+        ("reporting", t("质量 Reporting", "Reporting"), ":material/analytics:"),
         ("cluster-settings", t("风险参数设置", "Risk Settings"), ":material/tune:"),
     ]
     if include_graph:

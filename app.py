@@ -77,7 +77,7 @@ from tu_risk_poc_ui import render_tu_risk_poc
 from cluster_weights import current_weights, fsd_cluster_view, cmw_cluster_view
 from problem_card_instructions import PROBLEM_CARD_INSTRUCTIONS
 import cluster_settings_ui as _cluster_settings_ui
-if getattr(_cluster_settings_ui, "CLUSTER_SETTINGS_UI_VERSION", "") != "2026-11-19-v8-default-risk-thresholds":
+if getattr(_cluster_settings_ui, "CLUSTER_SETTINGS_UI_VERSION", "") != "2026-12-10-v9-reporting":
     importlib.reload(_cluster_settings_ui)
 from cluster_settings_ui import render_quality_navigation, render_cluster_settings
 import quality_chart_ui as _quality_chart_ui
@@ -21978,6 +21978,13 @@ def render_unified_dashboard():
             st.session_state[key] = st.session_state[key]
     mode = graph_mode()
     page = render_quality_navigation(t, include_graph=bool(mode))
+    if page == "reporting":
+        import reporting_ui
+        render_unified_header(include_data_map=False)
+        with st.spinner(t("正在加载质量 Reporting…", "Loading quality reporting…")):
+            events = load_bme_quality_events_cached(bme_source_fingerprint(ROOT), _BME_QUALITY_LOGIC_VERSION)
+        reporting_ui.render(ROOT, events, t)
+        return
     if page == "cluster-settings":
         render_unified_header(include_data_map=False)
         render_cluster_settings(t)

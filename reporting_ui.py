@@ -1,0 +1,1027 @@
+"""Smart Quality reporting in the existing bilingual Streamlit workspace."""
+
+from datetime import datetime
+from html import escape
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+import reporting_metrics as m
+from reporting_sources import SOURCES, build_evidence, inputs
+
+BLUE, GREEN, RED = "#2855c5", "#087c70", "#c44435"
+COLORS = [BLUE, "#128478", "#e09b37", "#8366bf"]
+FILTERS = ("dpp", "community", "cc", "model", "supplier", "nature", "family", "process")
+PAGES = {
+    "overview": ("质量总览", "Overview"),
+    "supplier": ("供应商风险", "Supplier risk"),
+    "product": ("产品风险", "Product risk"),
+    "evidence": ("证据明细", "Evidence"),
+    "rules": ("规则设置", "Rule settings"),
+}
+CATEGORIES = {
+    "factory": ["PQC", "End QC", "Rework"],
+    "aql": ["AQL"],
+    "customer": ["Component", "Customer"],
+    "machine": ["Machine", "Lab"],
+    "confidence": SOURCES,
+    "period": SOURCES,
+}
+
+
+@st.cache_data(show_spinner=False, max_entries=1, ttl=86400)
+def load(root, signature, today, _events):
+    return m.prepare(build_evidence(root, _events), today)
+
+
+def fmt(value, suffix="%", digits=2):
+    return "—" if pd.isna(value) else f"{value:,.{digits}f}{suffix}"
+
+
+def table(data, **kwargs):
+    return st.dataframe(data, width="stretch", hide_index=True, **kwargs)
+
+
+def chart(fig, height=300, **kwargs):
+    fig.update_layout(
+        height=height,
+        margin={"t": 28, "b": 24, "l": 8, "r": 16},
+        paper_bgcolor="white",
+        plot_bgcolor="white",
+        font={"color": "#374966", "size": 12},
+        legend={"orientation": "h", "y": -0.2},
+        hovermode="closest",
+    )
+    fig.update_yaxes(gridcolor="#edf1f8", automargin=True)
+    st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False}, **kwargs)
+
+
+def go_to(page, kind=None, entity=None):
+    st.query_params["report"] = page
+    if kind:
+        st.session_state.rp_kind = kind
+        st.session_state.rp_entity = entity
+    st.session_state.rp_click = st.session_state.get("rp_click", 0) + 1
+
+
+def header(text, detail="", badge=""):
+    st.html(
+        f'<div class="rp-h"><strong>{escape(text)}</strong><small>{escape(detail)}'
+        + (f"<em>{escape(badge)}</em>" if badge else "")
+        + "</small></div>"
+    )
+
+
+def filters(f, t):
+    labels = [
+        "Vendor DPP",
+        "Community",
+        t("款号 CC", "Conception code"),
+        t("型号 / 料号", "Model / item"),
+        t("供应商", "Supplier"),
+        t("产品性质", "Item nature"),
+        t("产品系列", "Product family"),
+        t("工序", "Process"),
+    ]
+
+    def reset():
+        for field in FILTERS:
+            st.session_state.pop("rp_filter_" + field, None)
+        st.session_state.pop("rp_entity", None)
+
+    def choose(field, view):
+        key = "rp_filter_" + field
+        options = sorted(set(view[field]) - {""})
+        st.session_state[key] = [v for v in st.session_state.get(key, []) if v in options]
+        return st.multiselect(
+            labels[FILTERS.index(field)],
+            options,
+            key=key,
+            disabled=not options,
+            placeholder=t("全部", "All") if options else "—",
+        )
+
+    selected = {}
+    with st.container(key="rp_filters"):
+        cols = st.columns(6, gap="small")
+        view = f
+        for col, field in zip(cols, FILTERS):
+            with col:
+                selected[field] = choose(field, view)
+                if selected[field]:
+                    view = view[view[field].isin(selected[field])]
+    with st.sidebar:
+        with st.expander(
+            t("系列与工序", "Family · process"),
+            expanded=any(st.session_state.get("rp_filter_" + k) for k in FILTERS[-2:]),
+        ):
+            for field in FILTERS[-2:]:
+                selected[field] = choose(field, view)
+                if selected[field]:
+                    view = view[view[field].isin(selected[field])]
+        st.button(
+            t("重置筛选", "Reset filters"),
+            icon=":material/filter_alt_off:",
+            on_click=reset,
+            use_container_width=True,
+        )
+    return selected, view
+
+
+def card(page, title, value, text, sub, help_text, color=""):
+    with st.container(key="rpc_" + page):
+        st.html(
+            f'<div class="rp-card {color}"><div class="label">{escape(title)}<span>↗</span></div>'
+            f"<b>{escape(value)}</b><small>{escape(text)}<br><span>{escape(sub)}</span></small></div>"
+        )
+        st.button(
+            title, key="rp_open_" + page, on_click=go_to, args=(page,), help=help_text, use_container_width=True
+        )
+
+
+def source_help(c, sources):
+    return "\n\n".join(f"**{s}** · {c['required'][s]}" for s in sources)
+
+
+def primary_measure(f, category):
+    source = f[f.source.isin(CATEGORIES[category])]
+    if category == "factory":
+        source = source[
+            source.source.isin(["PQC", "End QC"])
+            & source.inspected.gt(0)
+            & source.defects.ge(0)
+            & ~source.note.str.contains("First-piece")
+        ]
+    if category == "aql":
+        source = source[source.fail.notna()]
+    return source
+
+
+def overview(f, a, ranks, c, t):
+    k = m.kpis(f)
+
+    def trend(category, metric):
+        views = m.time_views(primary_measure(f, category))
+        out = []
+        for period in ("WK", "YTD"):
+            d = views.get(period)
+            if d is not None:
+                v = m.kpis(d).get(metric, np.nan)
+                out.append((d.week.max().strftime("%G W%V") if period == "WK" else "YTD") + "  " + fmt(v))
+        return "  ·  ".join(out) or "—"
+
+    def help_for(cat, formula):
+        return formula + "\n\n" + source_help(c, CATEGORIES[cat])
+
+    with st.container(key="rp_cards"):
+        cols = st.columns(4)
+        with cols[0]:
+            card(
+                "factory",
+                t("生产疵点率", "Factory defect rate"),
+                fmt(k["Defect %"]),
+                t("返工率 ", "Rework ") + fmt(k["Rework %"]),
+                trend("factory", "Defect %"),
+                help_for(
+                    "factory",
+                    t(
+                        "PQC 与 End QC 有效配对行的疵点数或返工数合计 ÷ 检验数合计。无分母的记录单列。",
+                        "PQC and End QC · sum of defects or rework / matched inspected quantity. Unpaired rows excluded.",
+                    ),
+                ),
+            )
+        with cols[1]:
+            card(
+                "aql",
+                t("AQL 通过率", "AQL pass rate"),
+                fmt(k["AQL pass %"]),
+                t("疵点率 ", "Defects ") + fmt(k["AQL defect %"]),
+                trend("aql", "AQL pass %"),
+                help_for(
+                    "aql",
+                    t(
+                        "通过次数 ÷ 有效结果数。疵点数 ÷ 对应检验数量。按验货来源展开。",
+                        "Pass / valid decisions. Defects / corresponding inspected quantity. Open for inspector split.",
+                    ),
+                ),
+                "ok",
+            )
+        with cols[2]:
+            ppm = k["PPM"]
+            card(
+                "customer",
+                t("客户与零部件", "Customer & component"),
+                fmt(ppm, " PPM", 0) if pd.notna(ppm) else fmt(k["NC qty"], " NC", 0),
+                "NQC  " + fmt(k["NQC"], "", 2),
+                t("PO 覆盖不足 · 显示 NC 数量", "Missing PO coverage · NC quantity")
+                if pd.isna(ppm) and pd.notna(k["NC qty"])
+                else t("退货数 ", "Returns ") + fmt(k["Returns"], "", 0),
+                help_for(
+                    "customer",
+                    t(
+                        "PPM = 零部件 NC 数量 ÷ 匹配订单数量 × 100 万。NQC 使用源金额。退货快照不计入 NC。",
+                        "PPM = component NC / matched PO quantity × 1M. NQC from source. Undated returns excluded from NC.",
+                    ),
+                ),
+            )
+        with cols[3]:
+            card(
+                "machine",
+                t("设备规格符合率", "Machine stability"),
+                fmt(k["Stability %"]),
+                "NG  " + fmt(k["Machine NG %"]) + "  ·  " + t("漂移 ", "Drift ") + fmt(k["Drift %"]),
+                t("实验室未通过率 ", "Lab fail ") + fmt(k["Lab fail %"]),
+                help_for(
+                    "machine",
+                    t(
+                        "规格内实测数 ÷ 有效规格实测数。NG ÷ 有判定记录数。EWMA 独立计算。",
+                        "Within spec / valid measurements with limits. NG / valid decisions. EWMA evaluated separately.",
+                    ),
+                ),
+            )
+        cols = st.columns(4)
+        for i, kind in enumerate(m.KEYS):
+            r = ranks[kind][0]
+            n = int(r.High.sum())
+            with cols[i]:
+                card(
+                    kind.lower(),
+                    t("高风险供应商", "High-risk suppliers")
+                    if i == 0
+                    else t("高风险产品", "High-risk products"),
+                    str(n),
+                    (
+                        f"FG  {sum(r.High & (r.index.get_level_values('nature') == 'FG'))}  ·  CPT  "
+                        f"{sum(r.High & (r.index.get_level_values('nature') == 'CPT'))}"
+                    )
+                    if i == 0
+                    else t("按型号或零部件统计", "By model or component"),
+                    t(
+                        f"共 {len(r):,} 项 · {r.Score.isna().sum()} 项缺评分",
+                        f"{len(r):,} total · {r.Score.isna().sum()} unscored",
+                    ),
+                    t("权重", "Weights")
+                    + " · "
+                    + str(dict(zip(m.GROUPS, c["weights"][kind])))
+                    + (
+                        f" · ≥ {c['high']:g} / ≥ {c['count']} " + t("组异常", "abnormal groups")
+                        if i == 0
+                        else f" · ≥ {c['product_high']:g}"
+                    )
+                    + "\n\n"
+                    + source_help(c, SOURCES),
+                    "risk" if n else "",
+                )
+        with cols[2]:
+            card(
+                "confidence",
+                t("数据置信度", "Data confidence"),
+                fmt(a.Confidence, "%", 1),
+                t("需验证数据", "Needs validation")
+                if a.Confidence < c["low"]
+                else t("目标 ", "Target ") + fmt(c["target"], "%", 0),
+                t("必填项完整率 ", "Required fields ") + fmt(a.Mandatory, "%", 1),
+                str(dict(zip(m.CONF, c["weights"]["Confidence"]))) + "\n\n" + source_help(c, SOURCES),
+                "warn" if a.Confidence < c["low"] else "ok",
+            )
+        with cols[3]:
+            dates = f.date.dropna()
+            card(
+                "period",
+                t("数据覆盖期", "Data application period"),
+                dates.max().strftime("%Y-%m-%d") if len(dates) else "—",
+                t("起始 ", "From ") + (dates.min().strftime("%Y-%m-%d") if len(dates) else "—"),
+                t(
+                    f"{f.source.nunique()} 类来源 · {len(f):,} 条记录",
+                    f"{f.source.nunique()} sources · {len(f):,} rows",
+                ),
+                t(
+                    "筛选后各来源最早到最新有效日期。仅供查看。",
+                    "Earliest to latest valid date per filtered source. Display only.",
+                )
+                + "\n\n"
+                + source_help(c, SOURCES),
+                "dates",
+            )
+    st.caption(
+        t(
+            "使用已接入的文件快照。周与年累计按指标的最新有效日期计算。— 表示证据不足。",
+            "Source snapshots · week and YTD use the latest valid date per measure. — indicates insufficient evidence.",
+        )
+    )
+
+
+def confidence_view(f, a, gaps, c, t):
+    for col, name, weight, label in zip(
+        st.columns(4),
+        m.CONF,
+        c["weights"]["Confidence"],
+        [
+            t("必填完整率", "Mandatory"),
+            t("可追溯率", "Traceability"),
+            t("来源覆盖率", "Coverage"),
+            t("时效达标率", "Freshness"),
+        ],
+    ):
+        col.metric(label, fmt(a[name], "%", 1), help=f"{weight}% × {a[name]:.2f}%")
+        col.progress(min(1.0, max(0.0, a[name] / 100)))
+        col.caption(
+            t(
+                f"权重 {weight:g}% · 缺口 {(100 - a[name]) * weight / 100:.2f} 分",
+                f"Weight {weight:g}% · {(100 - a[name]) * weight / 100:.2f} pts lost",
+            )
+        )
+    st.caption(
+        t(
+            f"追溯需供应商、订单或工单和产品标识。来源覆盖率按供应商平均。时效按最近 {c['sla']} 天计算。目标 {c['target']:g}%，低于 {c['low']:g}% 需验证。",
+            f"Trace requires supplier, order and product. Coverage averages across suppliers. SLA {c['sla']} days. Target {c['target']:g}%, validate below {c['low']:g}%.",
+        )
+    )
+    if not gaps.empty:
+        gaps = gaps.copy()
+        gaps["Confidence cost (pts)"] = (
+            gaps.Missing / f.required_count.sum() * c["weights"]["Confidence"][0]
+        ).round(3)
+        table(gaps.sort_values("Missing", ascending=False), height=310)
+
+
+def pareto(d, t, key):
+    issues = d.loc[d.defect_family.ne(""), "defect_family"].value_counts()
+    if issues.empty:
+        st.info(t("没有可识别的疵点描述。", "No recorded defect descriptions."))
+        return
+    top = issues.head(10)
+    names = [s[:30] + ("…" if len(s) > 30 else "") for s in top.index]
+    fig = go.Figure(
+        go.Bar(
+            x=list(range(len(top))),
+            y=top.values,
+            customdata=top.index,
+            hovertemplate="%{customdata} · %{y}<extra></extra>",
+            marker_color=BLUE,
+        )
+    )
+    fig.add_scatter(
+        x=list(range(len(top))),
+        y=top.cumsum() / issues.sum(),
+        yaxis="y2",
+        line_color="#c97b16",
+        hovertemplate="%{y:.1%}<extra></extra>",
+    )
+    fig.update_layout(
+        yaxis2={"overlaying": "y", "side": "right", "range": [0, 1.05], "tickformat": ".0%", "showgrid": False},
+        showlegend=False,
+    )
+    fig.update_xaxes(tickvals=list(range(len(top))), ticktext=names, tickangle=-25)
+    chart(fig, 320, key=key)
+    st.caption(
+        t(
+            "按异常记录数排名，折线为累计占比。组合描述保留原文。",
+            "By exception records, with cumulative share. Composite descriptions kept intact.",
+        )
+    )
+
+
+def weekly(d, t, key):
+    z = m.metabase(d)
+    if d.week.notna().any():
+        series = m.aggregate(z, [d.week]).sort_index()
+        opts = [k for k in m.METRICS if series[k].notna().any()]
+        if opts:
+            metric = st.selectbox(t("每周走势", "Weekly trend"), opts, key=key + "_metric")
+            s = series[metric].dropna()
+            fig = go.Figure(
+                go.Scatter(
+                    x=s.index,
+                    y=s,
+                    mode="lines+markers",
+                    line={"color": BLUE, "width": 2},
+                    marker_size=5,
+                    hovertemplate="%{x|%Y-%m-%d} · %{y:.2f}<extra></extra>",
+                )
+            )
+            chart(fig, 240, key=key)
+            return
+    st.caption(t("当前记录没有可计算的周趋势。", "No weekly measure available."))
+
+
+def details(page, f, a, gaps, c, t, ranks):
+    d = f[f.source.isin(CATEGORIES[page])]
+    if page == "confidence":
+        confidence_view(f, a, gaps, c, t)
+    elif page == "period":
+        table(m.period_table(f))
+        st.caption(
+            t(
+                "Days 为距系统今日的天数。周数据以周一代表，无日期的 N0 快照保留在总数内。异常未来日期不参与时间计算。",
+                "Days since last record. Weekly data uses Monday. Undated N0 snapshots remain in totals. Future dates excluded from periods.",
+            )
+        )
+        if f.flag.ne("").any():
+            table(f.loc[f.flag.ne(""), ["file", "sheet", "row", "raw_date", "flag"]])
+    elif d.empty:
+        st.info(t("此范围没有该来源的记录。", "No such records in this selection."))
+    else:
+        fields = {
+            "factory": ["Defect %", "Rework %"],
+            "aql": ["AQL pass %", "AQL defect %", "Gap pp"],
+            "customer": ["PPM", "NC qty", "Returns", "NQC"],
+            "machine": ["Stability %", "Machine NG %", "Drift %", "Lab fail %"],
+        }[page]
+        views = {"All": d, **m.time_views(primary_measure(d, page))}
+        stats = pd.DataFrame({k: m.kpis(v).reindex(fields) for k, v in views.items()}).T
+        stats["Rows"] = [len(v) for v in views.values()]
+        stats["Through"] = [str(v.date.max().date()) if v.date.notna().any() else "—" for v in views.values()]
+        table(stats.round(3).rename_axis("Period").reset_index())
+        if page == "aql":
+            rows = []
+            for (supplier, source), group in d.groupby(["supplier", "inspection"]):
+                k = m.kpis(group)
+                rows.append(
+                    {
+                        "Supplier": supplier,
+                        "Source": source,
+                        "Decisions": group.fail.count(),
+                        "Pass": k["AQL pass %"],
+                        "Defect": k["AQL defect %"],
+                    }
+                )
+            table(pd.DataFrame(rows).rename(columns={"Pass": "Pass %", "Defect": "Defect %"}).round(2))
+            st.caption(
+                t(
+                    "Gap 是两组有效验货通过率之差的绝对值，单位为百分点。样本构成不同，不能视作同一订单的分歧率。",
+                    "Gap is the absolute difference in pass rates, in percentage points. It is not a matched-PO disagreement rate.",
+                )
+            )
+        if page == "factory":
+            table(
+                d.groupby(["supplier", "source"])
+                .agg(
+                    Inspected=("inspected", lambda s: s.sum(min_count=1)),
+                    Defects=("defects", lambda s: s.sum(min_count=1)),
+                    Rework=("rework", lambda s: s.sum(min_count=1)),
+                )
+                .reset_index()
+            )
+            st.caption(
+                t(
+                    "独立返工单、无分母的异常记录及首件测量不混入生产件数比率。",
+                    "Standalone rework, unpaired exceptions and first-piece checks are excluded from piece rates.",
+                )
+            )
+        if page == "customer":
+            _, n, total, qty = m.component_ppm(d)
+            st.caption(
+                t(
+                    f"零部件订单与料号已匹配 {n:,}/{total:,} 条，匹配订单量 {qty:,.0f}。覆盖不全时显示 NC 和源表 NQC。退货为无日期快照。",
+                    f"{n:,}/{total:,} component rows matched by PO and item, {qty:,.0f} ordered. NC and source NQC shown for incomplete coverage. Returns are undated.",
+                )
+            )
+        if page == "machine":
+            machine_chart(d, t)
+        left, right = st.columns(2)
+        with left:
+            weekly(d, t, "rp_metric_trend")
+        with right:
+            st.markdown(t("**疵点分布**", "**Defect Pareto**"))
+            pareto(d, t, "rp_metric_pareto")
+    if not d.empty and st.toggle(t("查看来源明细", "Source records"), key="rp_details_" + page):
+        raw_table(d, c, t, supplier_scores=ranks["Supplier"][0])
+
+
+def machine_chart(d, t):
+    s = d[d.source.eq("Machine") & d.measured.notna() & d.flag.eq("")]
+    if s.empty:
+        return
+    keys = ["supplier", "product", "process", "spec", "unit"]
+    options = s.groupby(keys).size().sort_values(ascending=False)
+    choice = st.selectbox(
+        t("设备实测与规格", "Process measurements and limits"),
+        options.index.tolist(),
+        format_func=lambda row: " · ".join(filter(None, row)) + f" ({options.loc[row]})",
+    )
+    group = s[(s[keys] == list(choice)).all(axis=1)].sort_values(["date", "timestamp", "row"])
+    fig = go.Figure()
+    for field, label, color in [("measured", "Actual", BLUE), ("upper", "USL", RED), ("lower", "LSL", RED)]:
+        if group[field].notna().any():
+            fig.add_scatter(y=group[field], name=label, mode="lines", line={"color": color, "width": 1.5})
+    fig.add_scatter(y=group.measured.ewm(alpha=0.2, adjust=False).mean(), name="EWMA", line_color=GREEN)
+    chart(fig, 260, key="rp_spc")
+    st.caption(
+        t(
+            "按观测顺序展示。EWMA 平滑系数 0.2，前 20 个有效点建立基线，超过 3 倍 EWMA 标准差标记漂移。",
+            "Observation order. EWMA α = 0.2, first 20 valid readings as baseline, drift beyond 3 EWMA standard deviations.",
+        )
+    )
+
+
+def ranking(kind, f, ranks, c, t):
+    r = ranks[kind][0]
+    if kind == "Supplier":
+        available = set(r.index.get_level_values("nature"))
+        if available and st.session_state.get("rp_nature") not in available:
+            st.session_state["rp_nature"] = "FG" if "FG" in available else "CPT"
+        nature = st.segmented_control(
+            t("供应商类型", "Supplier type"),
+            ["FG", "CPT"],
+            default=None,
+            format_func=lambda v: (
+                t("成品工厂 · FG", "FG factories")
+                if v == "FG"
+                else t("物料工厂 / 供应商 · CPT", "Material factories / suppliers")
+            ),
+            key="rp_nature",
+            label_visibility="collapsed",
+        )
+        if not nature:
+            return
+        r = r[r.index.get_level_values("nature") == nature]
+        st.caption(
+            t(
+                "成品厂使用终端客户信号。物料供应商使用收货厂 IQC 与零部件反馈。无供应商标识的记录只保留在来源明细。",
+                "FG uses terminal customer signals. Materials use receiving-factory IQC and component NC. Unattributed records stay in source detail.",
+            )
+        )
+    else:
+        st.caption(
+            t(
+                "按 Community 与型号或零部件标识汇总，跨供应商计算。点击行查看评分依据。",
+                "Grouped by community and model or component across suppliers. Select a row for evidence.",
+            )
+        )
+    if r.empty:
+        st.info(t("当前范围没有可排名的记录。", "No identified entities in scope."))
+        return
+    d = r.reset_index()
+    d["Risk"] = np.select(
+        [d.High, d.Score.isna()], [t("高风险", "High"), "—"], default=t("未触发", "Below trigger")
+    )
+    d["Review"] = np.where(d.Validation, t("需验证", "Validate"), "")
+    d["Top source"] = d[list(m.GROUPS)].fillna(-1).idxmax(axis=1).where(d.Score.notna(), "—")
+    if kind == "Supplier":
+        d["Signal"] = np.where(d.nature == "FG", "Customer", "FG IQC / Component")
+    else:
+        d["Name"] = d.set_index(m.KEYS[kind]).index.map(f[f.name.ne("")].groupby(m.KEYS[kind]).name.first())
+    identity = "supplier" if kind == "Supplier" else "product"
+    cols = (
+        [identity, "Risk", "Score", "Confidence", "Signals", "Top source"]
+        + (["Signal", "Source role"] if kind == "Supplier" else ["Suppliers", "Top defect", "Name"])
+        + ["Rule", "Version", "Review", "community", "Rows"]
+    )
+    display = d[cols].rename(columns={identity: kind}).round(2)
+    st.markdown(t("**风险排名**　选择一行查看证据", "**Risk ranking**　Select a row for evidence"))
+    event = table(
+        display,
+        height=min(370, 38 + 35 * len(d)),
+        on_select="rerun",
+        selection_mode="single-row",
+        key=f"rp_rank_{kind}_{st.session_state.get('rp_click', 0)}_{c['version']}",
+        column_config={
+            "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%.1f"),
+            "Confidence": st.column_config.NumberColumn("Confidence", format="%.1f%%"),
+        },
+    )
+    if event.selection.rows:
+        idx = event.selection.rows[0]
+        if idx < len(r):
+            go_to("evidence", kind, r.index[idx])
+            st.rerun()
+    a, b = st.columns(2)
+    with a:
+        st.markdown(t("**来源风险热图**", "**Source risk heatmap**"))
+        top = d.head(10)
+        vals = top[list(m.GROUPS)].to_numpy()
+        fig = go.Figure(
+            go.Heatmap(
+                z=vals,
+                x=list(m.GROUPS),
+                y=top[identity].astype(str),
+                zmin=0,
+                zmax=100,
+                colorscale=[[0, "#d4f3e4"], [0.5, "#ffedac"], [1, "#ffb7b2"]],
+                xgap=5,
+                ygap=5,
+                showscale=False,
+                texttemplate="%{z:.0f}",
+                textfont={"color": "#1b3057"},
+                hoverongaps=False,
+                hovertemplate="%{y} · %{x} %{z:.1f}<extra></extra>",
+            )
+        )
+        fig.update_yaxes(type="category", autorange="reversed")
+        fig.update_xaxes(side="top")
+        chart(fig, min(360, 105 + 32 * len(top)), key="rp_heat")
+        st.caption(
+            t(
+                "原始来源分 0–100，空白表示缺少可评分证据。",
+                "Unweighted source risk, 0–100. Blank means no usable measure.",
+            )
+        )
+    with b:
+        if kind == "Product":
+            st.markdown(t("**疵点 Pareto**", "**Defect Pareto**"))
+            pareto(f[f["product"].ne("")], t, "rp_rank_pareto")
+        else:
+            key = st.selectbox(
+                t("供应商趋势", "Supplier trend"),
+                r.index.tolist(),
+                format_func=lambda x: x[-1],
+                key="rp_trend_supplier",
+            )
+            weekly(subset(f, kind, key), t, "rp_supplier_trend")
+    with st.expander(t("评分规则和加权贡献", "Rules and weighted contributions")):
+        explanation(c, kind, t)
+        table(
+            d[
+                [identity] + [g + " pts" for g in m.GROUPS] + ["Raw", "Score", "Confidence", "Rule", "Version"]
+            ].round(2)
+        )
+
+
+def subset(f, kind, entity):
+    return f[(f[m.KEYS[kind]] == list(entity)).all(axis=1)]
+
+
+def explanation(c, kind, t):
+    st.caption(" · ".join(f"{g} {w:g}%" for g, w in zip(m.GROUPS, c["weights"][kind])))
+    st.caption(
+        t(
+            "试算规则采用每组可用指标的最高分。达到阈值为 50 分，2 倍及以上为 100 分，严重性标记按 0 或 100 分。缺失组不补权，全部缺失时无评分。供应商分乘以置信度。",
+            "Trial scoring uses each group's maximum. Threshold = 50, twice threshold = 100 (cap). Severity flags score 0 or 100. No redistribution for missing groups. All missing means no score. Supplier scores include a confidence multiplier.",
+        )
+    )
+    st.caption(
+        t(
+            f"供应商 ≥ {c['high']:g} 分或至少 {c['count']} 组异常，产品 ≥ {c['product_high']:g} 分。安全或法规问题直接判高风险",
+            f"Supplier ≥ {c['high']:g} or ≥ {c['count']} abnormal groups. Product ≥ {c['product_high']:g}. Safety/legal override ",
+        )
+        + (" ✓" if c["override"] else " ✕")
+    )
+
+
+def evidence(f, ranks, c, t):
+    kind = st.radio(
+        t("分析对象", "Entity"),
+        list(m.KEYS),
+        horizontal=True,
+        key="rp_kind",
+        format_func=lambda x: t("供应商", "Supplier") if x == "Supplier" else t("产品", "Product"),
+    )
+    r, basis, limits, hits = ranks[kind]
+    if r.empty:
+        st.info(t("当前没有可追溯对象。", "No entities in the current filters."))
+        return
+    keys = r.index.tolist()
+    selected = st.session_state.get("rp_entity")
+    if selected not in keys:
+        st.session_state.rp_entity = keys[0]
+    entity = st.selectbox(
+        t("选择对象", "Select entity"),
+        keys,
+        key="rp_entity",
+        format_func=lambda x: " · ".join(x),
+        label_visibility="collapsed",
+    )
+    row = r.loc[entity]
+    d = subset(f, kind, entity)
+    cols = st.columns(4)
+    cols[0].metric(t("风险分", "Risk score"), fmt(row.Score, "", 1), help=f"{row.Rule} · {row.Version}")
+    cols[1].metric(t("置信度", "Confidence"), fmt(row.Confidence, "%", 1))
+    cols[2].metric(t("异常来源组", "Abnormal groups"), str(row.Signals) + " / 4")
+    cols[3].metric(t("证据记录", "Evidence rows"), f"{len(d):,}")
+    reasons = ", ".join(hits.columns[hits.loc[entity]])
+    text = [t("高风险", "High risk") if row.High else t("未触发高风险规则", "High-risk rule not triggered")]
+    if row.Override:
+        text.append(t("安全或法规问题", "Safety or legal issue"))
+    if row.Validation:
+        text.append(t("需验证数据", "Needs validation"))
+    if reasons:
+        text.append(reasons)
+    (st.warning if row.High or row.Validation else st.caption)(" · ".join(text))
+    section = st.segmented_control(
+        t("明细", "Details"),
+        ["link", "raw", "actions"],
+        default="link",
+        format_func=lambda x: {
+            "link": t("价值链追溯", "Value chain linkage"),
+            "raw": t("原始证据", "Raw evidence"),
+            "actions": t("行动跟进", "Action follow-up"),
+        }[x],
+        key="rp_section",
+        label_visibility="collapsed",
+    )
+    if section == "raw":
+        raw_table(d, c, t, row)
+    elif section == "actions":
+        from reporting_settings import actions
+
+        actions(kind, entity, t)
+    else:
+        amounts = [row[g + " pts"] for g in m.GROUPS]
+        factor = row.Confidence / 100 if kind == "Supplier" else 1
+        detail = pd.DataFrame(
+            {
+                "Source": m.GROUPS,
+                "Risk": [row[g] for g in m.GROUPS],
+                "Weight %": c["weights"][kind],
+                "Points": amounts,
+                "Final pts": np.array(amounts) * factor,
+            }
+        )
+        detail["Contribution %"] = detail.Points * 100 / row.Raw if row.Raw > 0 else np.nan
+        st.markdown(t("**来源贡献**", "**Source contribution**"))
+        if row.Raw > 0:
+            fig = go.Figure()
+            for (_, line), color in zip(
+                detail.dropna(subset=["Points"]).iterrows(),
+                [COLORS[i] for i in detail.index[detail.Points.notna()]],
+            ):
+                if line.Points > 0:
+                    fig.add_bar(
+                        y=[""],
+                        x=[line["Contribution %"]],
+                        name=line.Source,
+                        orientation="h",
+                        marker_color=color,
+                        text=f"{line.Source} {line['Contribution %']:.1f}%",
+                        textposition="inside",
+                        showlegend=False,
+                    )
+            fig.update_layout(barmode="stack", xaxis_visible=False, yaxis_visible=False)
+            chart(fig, 95, key="rp_contrib")
+        table(detail.round(2))
+        with st.expander(t("查看触发条件和分数计算", "Inspect thresholds and scoring")):
+            explanation(c, kind, t)
+            checks = pd.DataFrame(
+                {
+                    "Metric": list(m.METRICS),
+                    "Mode": [c["rules"][k]["mode"] for k in m.METRICS],
+                    "Value": basis.loc[entity, list(m.METRICS)].values,
+                    "Operator": [c["rules"][k]["operator"] for k in m.METRICS],
+                    "Threshold": limits.loc[entity, list(m.METRICS)].values,
+                    "Abnormal": hits.loc[entity, list(m.METRICS)].values,
+                }
+            )
+            table(checks.round(3))
+            _, _, gaps = m.quality_fields(d, c)
+            confidence_view(d, row, gaps, c, t)
+        links = d.sort_values(["event", "date"], ascending=False)
+        pick = st.selectbox(
+            t(
+                "按来源行追溯 · 优先显示最近异常，最多 250 条",
+                "Trace a source row · latest exceptions first, up to 250",
+            ),
+            links.head(250).index.tolist(),
+            key="rp_trace",
+            format_func=lambda i: (
+                f"{links.at[i, 'source']} · {str(links.at[i, 'date'])[:10]} · {links.at[i, 'sheet']} #{links.at[i, 'row']}"
+            ),
+        )
+        item = d.loc[pick]
+        cells = [
+            (
+                t("供应商 → 收货方", "Supplier → receiver"),
+                " → ".join(dict.fromkeys(filter(None, [item.supplier, item.fg]))),
+            ),
+            (
+                t("订单 / 工单", "Order / workorder"),
+                " · ".join(filter(None, [item.po, item.workorder, item.component_po, item.batch])),
+            ),
+            (t("型号 / 零件", "Model / component"), item["product"] or item["name"]),
+            (item.role, item.source),
+        ]
+        st.html(
+            '<div class="rp-chain">'
+            + "<b>→</b>".join(f"<div><small>{escape(k)}</small>{escape(v or '—')}</div>" for k, v in cells)
+            + "</div>"
+        )
+        st.caption(f"{item.file} · {item.sheet} · #{item.row} · {item.defect or item.result or '—'}")
+        related = d.index == pick
+        for col in m.TRACE:
+            if item[col]:
+                related = related | (d[col].eq(item[col]) & d.supplier.eq(item.supplier))
+        table(
+            d.loc[
+                related,
+                [
+                    "source",
+                    "date",
+                    "supplier",
+                    "po",
+                    "workorder",
+                    "component_po",
+                    "model",
+                    "result",
+                    "defect",
+                    "row",
+                ],
+            ].head(100)
+        )
+
+
+def csv_export(data):
+    # Prevent spreadsheet programs from treating source descriptions as formulas.
+    out = data.copy()
+    for col in out.select_dtypes(include=["object", "string"]):
+        v = out[col]
+        mask = v.str.match(r"^\s*[=+@-]", na=False)
+        if mask.any():
+            out.loc[mask, col] = "'" + v[mask]
+    return out.to_csv(index=False).encode("utf-8-sig")
+
+
+def raw_table(d, c, t, row=None, supplier_scores=None):
+    filters = ["file", "source", "role", "nature", "supplier", "material", "fg", "inspection"]
+    if d.empty:
+        return
+    periods = {r.source: r.Start + " — " + r.End for r in m.period_table(d).itertuples()}
+    with st.expander(t("明细筛选", "Evidence filters")):
+        for i in range(0, len(filters), 4):
+            for col, key in zip(st.columns(4), filters[i : i + 4]):
+                choice = col.multiselect(key, sorted(set(d[key]) - {""}), key="rpd_" + key)
+                if choice:
+                    d = d[d[key].isin(choice)]
+        query = st.text_input(
+            t("追溯单号 · PO / 工单 / 物料 PO / 批次", "Trace key · PO / workorder / component PO / lot")
+        )
+        if query.strip():
+            d = d[
+                d[m.TRACE + ["trace", "batch", "record"]]
+                .apply(lambda s: s.str.contains(query.strip(), regex=False, case=False))
+                .any(axis=1)
+            ]
+    if d.empty:
+        st.info(t("没有匹配的证据。", "No matching evidence."))
+        return
+    data = d.sort_values(["file", "nature", "fg", "material", "row"]).copy()
+    data["Rule ID"] = c["id"]
+    data["Version"] = c["version"]
+    data["Required"] = data.source.map(c["required"])
+    data["Data period"] = data.source.map(periods)
+    group = data.source.map(
+        {
+            "PQC": "Factory",
+            "End QC": "Factory",
+            "Rework": "Factory",
+            "Machine": "Machine/Lab",
+            "Lab": "Machine/Lab",
+            "AQL": "AQL",
+            "Customer": "Customer",
+            "Component": "Customer",
+            "IQC": "Customer",
+        }
+    )
+    group = group.mask(data.source.eq("IQC") & data.role.eq("Process"), "Process only")
+    data["Group"] = group
+    cols = [
+        "source",
+        "role",
+        "nature",
+        "supplier",
+        "fg",
+        "material",
+        "component_po",
+        "po",
+        "workorder",
+        "model",
+        "defect",
+        "result",
+        "inspected",
+        "defects",
+        "rework",
+        "nc",
+        "nqc",
+        "date",
+        "file",
+        "sheet",
+        "row",
+    ]
+    if row is not None:
+        data["Score"] = row.Score
+        data["Confidence"] = row.Confidence
+        data["Group share %"] = group.map(
+            {k: row[k + " pts"] * 100 / row.Raw if row.Raw > 0 else np.nan for k in m.GROUPS}
+        )
+        cols += ["Score", "Group share %", "Confidence"]
+    elif supplier_scores is not None:
+        points = [k + " pts" for k in m.GROUPS]
+        data = data.join(supplier_scores[["Score", "Confidence", "Raw", *points]], on=m.KEYS["Supplier"])
+        data["Group share %"] = np.nan
+        for k in m.GROUPS:
+            mask = group.eq(k)
+            data.loc[mask, "Group share %"] = m.ratio(data.loc[mask, k + " pts"], data.loc[mask, "Raw"])
+        cols += ["Score", "Group share %", "Confidence"]
+    data["Defect %"] = m.ratio(data.defects, data.inspected).where(
+        data.source.isin(["PQC", "End QC", "AQL", "IQC"]) & ~data.note.str.startswith("Exception log")
+    )
+    data["Pass"] = 1 - data.fail
+    cols += ["defect_family", "Pass", "outside", "drift"]
+    if "category_candidate" in data:
+        cols += ["category_candidate"]
+    cols += [
+        "Rule ID",
+        "Version",
+        "Group",
+        "Defect %",
+        "Required",
+        "Data period",
+        "missing",
+        "raw_date",
+        "flag",
+    ]
+    cols += [k for k in m.FIELDS + ["trace_ok", "fresh", "timestamp"] if k in data and k not in cols]
+    display = data[cols]
+    st.caption(
+        t(
+            f"共 {len(display):,} 条。列头可排序。分组贡献按对象计算，不可按行相加。",
+            f"{len(display):,} records. Click headers to sort. Group shares refer to the entity and must not be summed over rows.",
+        )
+    )
+    st.caption(
+        t(
+            "category_candidate 仅为 ZX 词典精确匹配建议，统计使用来源描述。",
+            "category_candidate is an exact ZX dictionary suggestion. Counts retain source descriptions.",
+        )
+    )
+    table(display, height=400)
+    st.download_button(
+        t("导出筛选明细", "Export filtered evidence"),
+        csv_export(display),
+        "Quality_evidence.csv",
+        "text/csv",
+        key="rp_csv",
+        on_click="ignore",
+    )
+
+
+def render(root, events, t):
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    st.html("<style>" + (Path(root) / "reporting.css").read_text() + "</style>")
+    with st.spinner(t("正在核对检验、订单和客户记录…", "Matching inspections, orders and customer records…")):
+        all_data = load(root, inputs(root), today, events)
+    page = st.query_params.get("report", "overview")
+    if page not in {**PAGES, **CATEGORIES}:
+        page = "overview"
+    with st.container(key="rp_root"):
+        with st.container(key="rp_nav"):
+            for col, (name, labels) in zip(st.columns(5), PAGES.items()):
+                active = page == name or (name == "overview" and page in CATEGORIES)
+                col.button(
+                    t(*labels),
+                    key="rp_nav_" + name,
+                    type="primary" if active else "secondary",
+                    on_click=go_to,
+                    args=(name,),
+                    use_container_width=True,
+                )
+        selected, view = filters(all_data, t)
+        profiles = st.session_state.setdefault("rp_profiles", [m.defaults()])
+        c = m.active_profile(profiles, selected, today)
+        badge = f"{c['id']} · v{c['version']}"
+        if page == "rules":
+            from reporting_settings import settings
+
+            settings(c, profiles, selected, t)
+            return
+        if view.empty:
+            st.info(t("该组合没有数据，请调整筛选。", "No matching records. Adjust your filters."))
+            return
+        f, a, gaps, ranks = m.analyze(view, c)
+        subtitles = {
+            "factory": t("生产质量", "Factory quality"),
+            "aql": t("验货来源对比", "AQL comparison"),
+            "customer": t("客户与零部件", "Customer & component"),
+            "machine": t("设备与实验室", "Machine & lab"),
+            "confidence": t("数据置信度", "Data confidence"),
+            "period": t("数据覆盖期", "Data application period"),
+        }
+        title = (
+            "Smart Quality Reporting"
+            if page == "overview"
+            else (subtitles[page] if page in subtitles else t(*PAGES[page]))
+        )
+        period = (
+            f"{f.date.min():%Y-%m-%d} – {f.date.max():%Y-%m-%d}"
+            if f.date.notna().any()
+            else t("无日期", "Undated")
+        )
+        header(
+            title,
+            t(
+                f"全局置信度 {a.Confidence:.1f}%　·　{period}",
+                f"Scope confidence {a.Confidence:.1f}%　·　{period}",
+            ),
+            t("试算 ", "Trial ") + badge,
+        )
+        if page == "overview":
+            overview(f, a, ranks, c, t)
+        elif page in ("supplier", "product"):
+            ranking(page.title(), f, ranks, c, t)
+        elif page == "evidence":
+            evidence(f, ranks, c, t)
+        else:
+            details(page, f, a, gaps, c, t, ranks)
