@@ -13,9 +13,10 @@ import streamlit as st
 import reporting_analysis as analysis
 import reporting_list as listing
 import reporting_metrics as m
+import reporting_trace
 from reporting_sources import SOURCES, build_evidence, inputs
 
-REPORTING_UI_VERSION = "risk-list-v1"
+REPORTING_UI_VERSION = "trace-summary-v1"
 BLUE, GREEN, RED = "#2855c5", "#087c70", "#c44435"
 COLORS = [BLUE, "#128478", "#e09b37", "#8366bf"]
 FILTERS = ("dpp", "community", "cc", "model", "supplier", "nature", "family", "process", "source", "role")
@@ -121,8 +122,17 @@ def filters(f, t, page, tools=None):
                     view = view[view[field].isin(selected[field])]
         return view
 
+    if page == "evidence":
+        with st.container(key="rp_subject"):
+            left, right, menu = st.columns([2.7, 5.5, 1.5], gap="small", vertical_alignment="center")
+            label = t("筛选", "Filter") + (f" {len(current)}" if current else "")
+            panel = menu.popover(label, icon=":material/tune:", use_container_width=True)
+        tools = (left, right)
+    elif tools:
+        panel = tools[3]
+
     if tools:
-        with tools[3]:
+        with panel:
             view = f
             for i in (0, 2, 4):
                 view = render_fields(FILTERS[i : i + 2], view)
@@ -152,7 +162,7 @@ def filters(f, t, page, tools=None):
             on_click=reset,
             use_container_width=True,
         )
-    return selected, view
+    return selected, view, tools
 
 
 def card(page, title, value, text, sub, help_text, color=""):
@@ -931,22 +941,24 @@ def explanation(c, kind, t):
     )
 
 
-def evidence(f, ranks, c, t):
+def evidence(f, ranks, c, t, tools, meta):
     if "rp_pending" in st.session_state:
         kind, key = st.session_state.pop("rp_pending")
         st.session_state.rp_kind = kind
         st.session_state.rp_entity = key
         st.session_state.rp_section = "actions"
-    left, right = st.columns([1, 2], vertical_alignment="center")
+    left, right = tools
     with left:
-        kind = st.radio(
+        st.session_state.rp_kind = st.session_state.get("rp_kind") or "Supplier"
+        kind = st.segmented_control(
             t("分析对象", "Entity"),
             list(m.KEYS),
-            horizontal=True,
+            width="stretch",
             key="rp_kind",
             format_func=lambda x: t("供应商", "Supplier") if x == "Supplier" else t("产品", "Product"),
             label_visibility="collapsed",
         )
+    kind = kind or "Supplier"
     r, basis, limits, hits = ranks[kind]
     if r.empty:
         st.info(t("当前没有可追溯对象。", "No entities in the current filters."))
@@ -964,11 +976,6 @@ def evidence(f, ranks, c, t):
     )
     row = r.loc[entity]
     d = subset(f, kind, entity)
-    cols = st.columns(4)
-    cols[0].metric(t("风险分", "Risk score"), fmt(row.Score, "", 1), help=f"{row.Rule} · {row.Version}")
-    cols[1].metric(t("置信度", "Confidence"), fmt(row.Confidence, "%", 1))
-    cols[2].metric(t("异常来源组", "Abnormal groups"), str(row.Signals) + " / 4")
-    cols[3].metric(t("证据记录", "Evidence rows"), f"{len(d):,}")
     cc = d.cc[d.cc.ne("")].unique()
     if len(cc) == 1:
         cc_label = "CC " + cc[0]
@@ -996,16 +1003,37 @@ def evidence(f, ranks, c, t):
                 f"{len(reasons)} alerts across " + ", ".join(labels),
             )
         )
-    (st.warning if row.High or row.Validation else st.caption)(" · ".join(text))
+    risk = t("高风险", "High risk") if row.High else t("风险分", "Risk score")
+    if row.Override:
+        risk = t("安全 / 法规", "Safety / legal")
+    elif not row.High and row.Validation:
+        risk = t("待验证", "Validate")
+    elif not row.High and limited.loc[entity]:
+        risk = t("评分受限", "Limited score")
+    tone = "flagged" if row.High else "limited" if row.Validation or limited.loc[entity] else ""
+    stats = [
+        (risk, fmt(row.Score, "", 1), tone),
+        (t("异常来源组", "Alert groups"), f"{row.Signals} / 4", ""),
+        (t("置信度", "Confidence"), fmt(row.Confidence, "%", 1), ""),
+        (t("证据记录", "Records"), f"{len(d):,}", ""),
+    ]
+    st.html(
+        '<div class="rp-evidence-strip">'
+        + "".join(
+            f'<div class="{style}"><span>{label}</span><strong>{value}</strong></div>'
+            for label, value, style in stats
+        )
+        + "</div>"
+    )
     st.session_state.rp_section = st.session_state.get("rp_section") or "link"
     section = st.segmented_control(
         t("明细", "Details"),
         ["link", "raw", "actions", "tracker"],
         default=None,
         format_func=lambda x: {
-            "link": t("价值链追溯", "Value chain linkage"),
+            "link": t("价值链追溯", "Traceability"),
             "raw": t("原始证据", "Raw evidence"),
-            "actions": t("行动跟进", "Action follow-up"),
+            "actions": t("行动跟进", "Follow-up"),
             "tracker": t("全部行动", "All actions"),
         }[x],
         key="rp_section",
@@ -1022,6 +1050,10 @@ def evidence(f, ranks, c, t):
 
         actions(kind, entity, t)
     else:
+        reporting_trace.render(f, d, entity, t, csv_export)
+    with st.expander(t("评分依据与数据范围", "Score breakdown and data scope")):
+        st.markdown(" · ".join(text))
+        st.caption(meta)
         amounts = [row[g + " pts"] for g in m.GROUPS]
         factor = row.Confidence / 100 if kind == "Supplier" else 1
         detail = pd.DataFrame(
@@ -1054,79 +1086,21 @@ def evidence(f, ranks, c, t):
                     )
             fig.update_layout(barmode="stack", xaxis_visible=False, yaxis_visible=False)
             chart(fig, 95, key="rp_contrib")
-        with st.expander(t("查看贡献、触发条件和置信度", "Contributions, thresholds and confidence")):
-            table(detail.round(2))
-            explanation(c, kind, t)
-            checks = pd.DataFrame(
-                {
-                    "Metric": list(m.METRICS),
-                    "Mode": [c["rules"][k]["mode"] for k in m.METRICS],
-                    "Value": basis.loc[entity, list(m.METRICS)].values,
-                    "Operator": [c["rules"][k]["operator"] for k in m.METRICS],
-                    "Threshold": limits.loc[entity, list(m.METRICS)].values,
-                    "Abnormal": hits.loc[entity, list(m.METRICS)].values,
-                }
-            )
-            table(checks.sort_values("Abnormal", ascending=False).round(3))
-            _, _, gaps = m.quality_fields(d, c)
-            confidence_view(d, row, gaps, c, t)
-        links = d.sort_values(["event", "date"], ascending=False)
-        a, b = st.columns([1, 2])
-        query = a.text_input(
-            t("搜索单号或批次", "Find order or lot"), placeholder="PO / WO / Batch", key="rp_find_trace"
-        ).strip()
-        if query:
-            links = links[
-                links[m.TRACE + ["batch", "record", "trace"]]
-                .apply(lambda x: x.str.contains(query, case=False, regex=False))
-                .any(axis=1)
-            ]
-        if links.empty:
-            st.info(t("没有匹配的记录。", "No matching record."))
-            return
-        if len(links) > 250:
-            p = st.number_input(
-                t("每页 250 条 · 页码", "250 rows per page · page"), 1, (len(links) + 249) // 250, 1
-            )
-            links = links.iloc[250 * (p - 1) : 250 * p]
-        pick = b.selectbox(
-            t("追溯起点 · 最近异常优先", "Trace from · recent exceptions first"),
-            links.index.tolist(),
-            key="rp_trace",
-            format_func=lambda i: (
-                f"{links.at[i, 'source']} · {links.at[i, 'po'] or links.at[i, 'workorder'] or links.at[i, 'component_po'] or '—'} · {str(links.at[i, 'date'])[:10]} · #{links.at[i, 'row']}"
-            ),
+        table(detail.round(2))
+        explanation(c, kind, t)
+        checks = pd.DataFrame(
+            {
+                "Metric": list(m.METRICS),
+                "Mode": [c["rules"][k]["mode"] for k in m.METRICS],
+                "Value": basis.loc[entity, list(m.METRICS)].values,
+                "Operator": [c["rules"][k]["operator"] for k in m.METRICS],
+                "Threshold": limits.loc[entity, list(m.METRICS)].values,
+                "Abnormal": hits.loc[entity, list(m.METRICS)].values,
+            }
         )
-        item = d.loc[pick]
-        cells = [
-            (
-                t("供应商 → 收货方", "Supplier → receiver"),
-                " → ".join(dict.fromkeys(filter(None, [item.material, item.supplier, item.fg]))),
-            ),
-            (
-                t("订单 / 工单", "Order / workorder"),
-                " · ".join(filter(None, [item.po, item.workorder, item.component_po, item.batch])),
-            ),
-            (t("型号 / 零件", "Model / component"), item["product"] or item["name"]),
-            (item.role, item.source),
-        ]
-        st.html(
-            '<div class="rp-chain">'
-            + "<b>→</b>".join(f"<div><small>{escape(k)}</small>{escape(v or '—')}</div>" for k, v in cells)
-            + "</div>"
-        )
-        st.caption(f"{item.file} · {item.sheet} · #{item.row} · {item.defect or item.result or '—'}")
-        related = analysis.linked_rows(f, item)
-        st.caption(
-            t(
-                f"筛选范围内关联 {len(related)} 条 · 同供应商订单或同上下游的物料 PO",
-                f"{len(related)} records in scope · same supplier order or component PO with matching parties",
-            )
-        )
-        table(
-            related[["source", "supplier", "model", "po", "workorder", "result", "defect", "row"]],
-            height=min(318, 39 + 35 * len(related)),
-        )
+        table(checks.sort_values("Abnormal", ascending=False).round(3))
+        _, _, gaps = m.quality_fields(d, c)
+        confidence_view(d, row, gaps, c, t)
 
 
 def csv_export(data):
@@ -1336,6 +1310,9 @@ def render(root, events, t):
             "rp_order_Supplier",
             "rp_all_cols",
             "rp_find_trace",
+            "rp_trace",
+            "rp_observation_page",
+            "rp_search_page",
         ):
             if key in st.session_state:
                 st.session_state[key] = st.session_state[key]
@@ -1368,7 +1345,7 @@ def render(root, events, t):
                     use_container_width=True,
                 )
         tools = listing.list_tools(t, page.title()) if page in ("supplier", "product") else None
-        selected, view = filters(all_data, t, page, tools)
+        selected, view, tools = filters(all_data, t, page, tools)
         profiles = st.session_state.setdefault("rp_profiles", [m.defaults()])
         c = m.active_profile(profiles, selected, today)
         badge = (t("演示", "Demo") if demo else t("文件快照", "Snapshot")) + f" · {c['id']} v{c['version']}"
@@ -1378,7 +1355,7 @@ def render(root, events, t):
             settings(c, profiles, selected, t)
             return
         if view.empty:
-            if tools:
+            if page in ("supplier", "product"):
                 listing.list_title(tools[0], t, page.title(), 0, 0)
             st.info(t("该组合没有数据，请调整筛选。", "No matching records. Adjust your filters."))
             return
@@ -1404,14 +1381,14 @@ def render(root, events, t):
         info = t(f"置信度 {a.Confidence:.1f}%", f"Confidence {a.Confidence:.1f}%")
         if a.Confidence < c["low"]:
             info += t(" · 待验证", " · Validate")
-        if tools:
+        if page in ("supplier", "product"):
             ranking(page.title(), f, ranks, c, t, tools, "　·　".join([info, period, badge]))
             return
-        if page != "overview":
+        if page not in ("overview", "evidence"):
             header(title, info, period)
         if page == "overview":
             overview(f, a, ranks, c, t)
         elif page == "evidence":
-            evidence(f, ranks, c, t)
+            evidence(f, ranks, c, t, tools, " · ".join([info, period, badge]))
         else:
             details(page, f, a, gaps, c, t, ranks)
