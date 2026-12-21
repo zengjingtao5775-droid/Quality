@@ -689,8 +689,12 @@ def ranking(kind, f, ranks, c, t):
     r = ranks[kind][0]
     if kind == "Supplier":
         available = set(r.index.get_level_values("nature"))
-        if available and st.session_state.get("rp_nature") not in available:
-            st.session_state["rp_nature"] = "FG" if "FG" in available else "CPT"
+        selected = st.session_state.get("rp_nature")
+        if selected not in available:
+            selected = "FG" if "FG" in available else "CPT"
+        # Streamlit treats a translated label as a new widget. Carry the code
+        # across that change, even when the existing selection is still valid.
+        st.session_state["rp_nature"] = selected
         nature = st.segmented_control(
             t("供应商类型", "Supplier type"),
             ["FG", "CPT"],
@@ -986,10 +990,11 @@ def evidence(f, ranks, c, t):
             )
         )
     (st.warning if row.High or row.Validation else st.caption)(" · ".join(text))
+    st.session_state.rp_section = st.session_state.get("rp_section") or "link"
     section = st.segmented_control(
         t("明细", "Details"),
         ["link", "raw", "actions", "tracker"],
-        default="link",
+        default=None,
         format_func=lambda x: {
             "link": t("价值链追溯", "Value chain linkage"),
             "raw": t("原始证据", "Raw evidence"),
@@ -1310,6 +1315,19 @@ def render(root, events, t):
         demo = st.query_params.get("demo") == "1"
         activate_mode(demo, today)
         all_data = demo_rows(today) if demo else load(root, inputs(root), today, events)
+    locale = t("zh", "en")
+    if st.session_state.get("rp_locale", locale) != locale:
+        for key in (
+            "rp_kind",
+            "rp_entity",
+            "rp_status_Supplier",
+            "rp_status_Product",
+            "rp_all_cols",
+            "rp_find_trace",
+        ):
+            if key in st.session_state:
+                st.session_state[key] = st.session_state[key]
+    st.session_state.rp_locale = locale
     page = st.query_params.get("report", "overview")
     if page not in {**PAGES, **CATEGORIES}:
         page = "overview"
