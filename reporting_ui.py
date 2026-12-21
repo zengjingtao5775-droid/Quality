@@ -15,6 +15,7 @@ import reporting_list as listing
 import reporting_metrics as m
 from reporting_sources import SOURCES, build_evidence, inputs
 
+REPORTING_UI_VERSION = "risk-list-v1"
 BLUE, GREEN, RED = "#2855c5", "#087c70", "#c44435"
 COLORS = [BLUE, "#128478", "#e09b37", "#8366bf"]
 FILTERS = ("dpp", "community", "cc", "model", "supplier", "nature", "family", "process", "source", "role")

@@ -21980,6 +21980,9 @@ def render_unified_dashboard():
     page = render_quality_navigation(t, include_graph=bool(mode))
     if page == "reporting":
         import reporting_ui
+        # A warm Cloud worker can retain old Python modules while serving the new CSS.
+        if getattr(reporting_ui, "REPORTING_UI_VERSION", None) != "risk-list-v1":
+            importlib.reload(reporting_ui)
         render_unified_header(include_data_map=False)
         events = None
         if st.query_params.get("demo") != "1":
