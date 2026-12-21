@@ -21981,8 +21981,10 @@ def render_unified_dashboard():
     if page == "reporting":
         import reporting_ui
         render_unified_header(include_data_map=False)
-        with st.spinner(t("正在加载质量 Reporting…", "Loading quality reporting…")):
-            events = load_bme_quality_events_cached(bme_source_fingerprint(ROOT), _BME_QUALITY_LOGIC_VERSION)
+        events = None
+        if st.query_params.get("demo") != "1":
+            with st.spinner(t("正在加载质量 Reporting…", "Loading quality reporting…")):
+                events = load_bme_quality_events_cached(bme_source_fingerprint(ROOT), _BME_QUALITY_LOGIC_VERSION)
         reporting_ui.render(ROOT, events, t)
         return
     if page == "cluster-settings":

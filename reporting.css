@@ -67,3 +67,23 @@
 }
 .stApp:has(.st-key-rp_root) .st-key-quality_nav_links button p {white-space:normal!important;text-align:left!important;line-height:16px!important}
 .stApp:has(.st-key-rp_root) .st-key-quality_nav_links button {height:auto!important}
+
+/* Keep the current scope visible without repeating the filter panel below the overview. */
+.st-key-rp_folded_filters [data-testid="stExpander"] details {background:white;border:1px solid #e1e7f1;border-radius:9px}
+.st-key-rp_folded_filters [data-testid="stExpander"] summary {min-height:38px;padding:6px 12px}
+.st-key-rp_folded_filters [data-testid="stExpander"] summary p {font-size:13px;color:#445875}
+.st-key-rp_root [data-testid="stMetric"] {padding:10px 15px!important;min-height:0!important}
+.st-key-rp_root [data-testid="stMetricValue"] {line-height:1.3!important}
+.st-key-rp_root [data-testid="stForm"] {background:#fff;border:1px solid #dce4f1!important;border-radius:10px;padding:14px 18px}
+.st-key-rp_root [data-testid="stFormSubmitButton"] button[kind*="primary"] {background:#234db6!important;border-color:#234db6!important;color:#fff!important;border-radius:7px}
+.st-key-rp_root [data-baseweb="tab-list"] {box-shadow:none!important;padding:0!important;border:0!important;gap:10px!important;background:transparent!important}
+.st-key-rp_root [data-baseweb="tab"] p {font-size:14px;font-weight:600}
+.st-key-rp_root [data-testid="stAlertContainer"] {padding:8px 13px!important}
+.st-key-rp_nav [data-testid="stCheckbox"] label {gap:6px}
+.st-key-rp_nav [data-testid="stCheckbox"] [role="switch"][aria-checked="true"] {background:#234db6}
+.st-key-rp_root [data-testid="stForm"] [data-testid="stVerticalBlock"] {gap:10px!important}
+@media(max-width:950px) {
+.st-key-rp_nav [data-testid="stColumn"] {min-width:calc(33% - 1rem)!important;flex:1 1 calc(33% - 1rem)!important}
+.st-key-rp_nav button p {font-size:13px!important}
+.st-key-rp_folded_filters [data-testid="stColumn"] {min-width:calc(33% - 1rem)!important;flex:1 1 calc(33% - 1rem)!important}
+}

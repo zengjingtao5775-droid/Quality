@@ -43,7 +43,7 @@ METRICS = {
 }
 MODES = ("Absolute", "Baseline + σ", "Community percentile", "Weekly change", "Severity")
 FIELDS = sorted(set(TEXT_FIELDS + NUM_FIELDS + ["date", "returns", "lot_qty", "row"]))
-SCOPE = ("community", "nature", "supplier", "family", "process", "model")
+SCOPE = ("community", "nature", "supplier", "family", "process", "model", "source", "role", "cc", "dpp")
 KEYS = {"Supplier": ["community", "nature", "supplier"], "Product": ["community", "product"]}
 
 
@@ -165,9 +165,20 @@ def ratio(n, d):
     return n.div(d.where(d.gt(0))) * 100
 
 
+def machine_keys(f):
+    # Sensor identity is available for batch-enabled feeds only.
+    keys = ["supplier", "product", "process", "spec", "unit"]
+    if "machine" in f:
+        keys += ["machine", "line"]
+    return keys
+
+
 def prepare(f, today):
     f = f.copy()
     future = f.date.dt.normalize().gt(pd.Timestamp(today))
+    if "unit_cost" in f:
+        matched = f.source.isin(["Customer", "Component"]) & f.unit_cost.ge(0) & f.nc.ge(0) & f.nqc.isna()
+        f.loc[matched, "nqc"] = f.loc[matched, "nc"] * f.loc[matched, "unit_cost"]
     f["raw_date"] = f.date
     f.loc[future, "flag"] = "Future date excluded"
     f.loc[future, "date"] = pd.NaT
@@ -187,7 +198,7 @@ def prepare(f, today):
     valid = machine & (f.lower.notna() | f.upper.notna())
     f["outside"] = (f.measured.lt(f.lower) | f.measured.gt(f.upper)).astype(float).where(valid)
     f["drift"] = np.nan
-    keys = ["supplier", "product", "process", "spec", "unit"]
+    keys = machine_keys(f)
     # EWMA of each independent series, with the first 20 observations as baseline.
     seq = f[machine].sort_values(["date", "timestamp", "row"])
     for _, group in seq.groupby(keys, sort=False):
