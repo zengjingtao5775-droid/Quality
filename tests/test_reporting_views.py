@@ -94,6 +94,14 @@ class ReportViewTests(TestCase):
         self.assertIn("a&amp;b", html)
         self.assertNotIn("<b>test</b>", html)
 
+    def test_action_dates_wrap_as_a_unit(self):
+        row = pd.Series({"Due date": "2026-12-19", "Overdue": True})
+        for language, prefix in [(zh, "逾期"), (en, "Late")]:
+            html = v.grid_line(language, row, ["Due date"], True)
+            self.assertIn(f"{prefix} <time>2026-12-19</time>", html)
+        row["Overdue"] = False
+        self.assertNotIn("逾期", v.grid_line(zh, row, ["Due date"], True))
+
     def test_download_covers_all_pages_without_formula_injection(self):
         data = pd.DataFrame({"supplier": ["=x", " @test"] + ["a"] * 20, "n": list(range(22))})
         export = pd.read_csv(io.BytesIO(v.csv_export(data)))

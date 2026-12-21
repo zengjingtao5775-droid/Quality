@@ -21981,6 +21981,9 @@ def render_unified_dashboard():
     if page == "reporting":
         import reporting_settings
         import reporting_ui
+        import reporting_views
+        if getattr(reporting_views, "VIEWS_UI_VERSION", None) != "report-views-v3":
+            importlib.reload(reporting_views)
         if getattr(reporting_settings, "SETTINGS_UI_VERSION", None) != "report-lists-v2":
             importlib.reload(reporting_settings)
         # A warm Cloud worker can retain old Python modules while serving the new CSS.

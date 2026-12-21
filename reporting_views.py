@@ -11,6 +11,7 @@ import streamlit as st
 import reporting_metrics as m
 from reporting_trace import SOURCES_ZH, defect_label, fields_html
 
+VIEWS_UI_VERSION = "report-views-v3"
 GROUPS_ZH = {"Factory": "生产", "AQL": "AQL", "Customer": "客户", "Machine/Lab": "设备与实验室"}
 METRICS_ZH = {
     "Defect %": "疵点率",
@@ -347,12 +348,15 @@ def grid_line(t, row, cols, demo, head=False):
             or (k == "Due date" and row.get("Overdue", False))
         )
         style = "rv-hot" if hot else ""
-        if not head and k == "Due date" and row.get("Overdue", False):
-            v = t("逾期 ", "Late ") + v
         hint = v
+        body = escape(v)
+        if not head and k == "Due date":
+            prefix = t("逾期 ", "Late ") if hot else ""
+            hint = prefix + v
+            body = f"{escape(prefix)}<time>{body}</time>"
         if k == "Entity" and not head and row.get("CC", "—") != "—":
             hint += f" · CC {row.CC}"
-        cells.append(f'<span class="{style}" title="{escape(hint)}">{escape(v)}</span>')
+        cells.append(f'<span class="{style}" title="{escape(hint)}">{body}</span>')
     return "".join(cells)
 
 

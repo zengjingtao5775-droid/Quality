@@ -396,8 +396,10 @@
 [data-testid="stPopoverBody"]:has([class*="st-key-rp_orderby_"]) {width:min(320px,90vw)!important}
 .rv-title {font-size:18px;line-height:1.4;display:flex;gap:8px 12px;align-items:baseline;flex-wrap:wrap;font-weight:680;color:#142849}
 .rv-title span {font-size:16px;color:#5a7090;font-weight:540}
-.stApp:has(.st-key-rp_subject) .st-key-rp_root [data-testid="stExpander"] details.rv-item,.st-key-rp_root details.rv-item {
-    border:0;border-top:1px solid var(--rv-line);border-radius:0;background:white;box-shadow:none;
+/* Ignore the application's expander card styling for disclosures inside a list. */
+.st-key-rp_root .rv-canvas details.rv-item,.st-key-rp_root .rv-records details.rv-item {
+    border:0!important;border-top:1px solid var(--rv-line)!important;border-radius:0!important;
+    background:white!important;box-shadow:none!important;backdrop-filter:none;
 }
 .st-key-rp_root .rv-item>summary {
     list-style:none;display:block;cursor:pointer;background:white;padding:0!important;border:0!important;
@@ -446,8 +448,10 @@
 [class*="st-key-rp_editrow_"] [data-testid="stElementContainer"]:has(.stButton) {position:absolute!important;inset:0!important;height:100%!important;z-index:1}
 [class*="st-key-rp_editrow_"] :is(.stButton,button) {height:100%!important;width:100%!important;cursor:pointer}
 [class*="st-key-rp_editrow_"] button {opacity:0!important}
-.st-key-rp_records_tracker .rv-line {grid-template-columns:1fr 1.9fr 1.2fr .8fr 12px}
-.st-key-rp_records_actions .rv-line {grid-template-columns:1.9fr 1.3fr 1.2fr .8fr 12px}
+.rv-line time {display:inline-block;white-space:nowrap}
+.st-key-rp_records_tracker .rv-line {grid-template-columns:1fr 1.9fr minmax(8.4em,1.2fr) .85fr 1.35fr 12px}
+.st-key-rp_records_tracker .rv-line>span:nth-child(4) {text-align:left}
+.st-key-rp_records_actions .rv-line {grid-template-columns:1.9fr 1.3fr minmax(8.4em,1.2fr) .8fr 12px}
 @container (max-width:570px) {
     .rv-line,.st-key-rp_records_actions .rv-line,.st-key-rp_records_tracker .rv-line {grid-template-columns:1.1fr 1fr 1fr 10px;font-size:15px}
     .rv-line>span:nth-child(4) {display:none}
@@ -468,21 +472,20 @@
     .rv-item .rp-facts {font-size:15px}
 }
 .rv-simple {border-top:1px solid var(--rv-line)}
-.st-key-rp_records_tracker .rv-line {grid-template-columns:1fr 1.9fr 1.2fr .85fr 1.35fr 12px}
-.st-key-rp_records_tracker .rv-line>span:nth-child(4) {text-align:left}
 .rv-subfields {display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:8px;padding:12px;background:#f5f8fd}
 .rv-fieldset {border-radius:9px;overflow:hidden;background:#fff;border:1px solid #e5ebf4}
 .rv-fieldset summary {cursor:pointer;color:#244c96;font-size:15px;font-weight:570;padding:12px 15px}
 .rv-fieldset[open] {grid-column:1/-1}
 .rv-fieldset .rp-facts {background:white;border-top:1px solid #e5ebf4;max-width:100%}
 @container (max-width:680px) {
-    .st-key-rp_records_tracker .rv-line {grid-template-columns:1fr 1.6fr 1.3fr 1fr 10px}
+    .st-key-rp_records_tracker .rv-line {grid-template-columns:1fr 1.6fr minmax(6em,1.3fr) 1fr 10px}
     .st-key-rp_records_tracker .rv-line>span:nth-child(5) {display:none}
 }
 @container (max-width:570px) {
     .rv-records:has(.rv-simple) .rv-line {grid-template-columns:1.3fr 1fr 1fr 1fr;gap:6px;padding-inline:9px!important}
     .rv-records:has(.rv-simple) .rv-line>span:nth-child(2) {display:block}
-    .st-key-rp_records_tracker .rv-line {grid-template-columns:1fr 1.4fr 1fr 10px}
+    .st-key-rp_records_tracker .rv-line {grid-template-columns:1fr 1.4fr minmax(6em,1fr) 10px}
+    .st-key-rp_records_actions .rv-line {grid-template-columns:1.5fr 1fr minmax(6em,1fr) 10px}
     .rv-subfields {grid-template-columns:1fr}
     .rv-period {grid-template-columns:repeat(var(--periods),minmax(0,1fr));text-align:left;padding:9px 12px!important}
     .rv-period>span:first-child {grid-column:1/-1}
