@@ -18,7 +18,7 @@ import reporting_views as views
 from reporting_sources import SOURCES, build_evidence, inputs
 from reporting_views import csv_export
 
-REPORTING_UI_VERSION = "report-lists-v2"
+REPORTING_UI_VERSION = "report-lists-v3"
 BLUE, GREEN, RED = "#2855c5", "#087c70", "#c44435"
 COLORS = [BLUE, "#128478", "#e09b37", "#8366bf"]
 FILTERS = ("dpp", "community", "cc", "model", "supplier", "nature", "family", "process", "source", "role")
@@ -421,12 +421,6 @@ def pareto(d, t, key):
     )
     fig.update_xaxes(tickvals=list(range(len(top))), ticktext=names, tickangle=-25)
     chart(fig, 320, key=key)
-    st.caption(
-        t(
-            "按异常记录数排名，折线为累计占比。组合描述保留原文。",
-            "By exception records, with cumulative share. Composite descriptions kept intact.",
-        )
-    )
 
 
 def weekly(d, t, key, c):

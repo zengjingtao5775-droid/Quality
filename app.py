@@ -21987,7 +21987,7 @@ def render_unified_dashboard():
         if getattr(reporting_settings, "SETTINGS_UI_VERSION", None) != "report-lists-v2":
             importlib.reload(reporting_settings)
         # A warm Cloud worker can retain old Python modules while serving the new CSS.
-        if getattr(reporting_ui, "REPORTING_UI_VERSION", None) != "report-lists-v2":
+        if getattr(reporting_ui, "REPORTING_UI_VERSION", None) != "report-lists-v3":
             importlib.reload(reporting_ui)
         render_unified_header(include_data_map=False)
         events = None
