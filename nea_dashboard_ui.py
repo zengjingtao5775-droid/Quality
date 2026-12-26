@@ -14,6 +14,8 @@ from quality_chart_ui import (
     style_quality_trend,
 )
 
+DASHBOARD_TEMPLATE = "original-v1"
+
 ZH = {
     "source": "来源",
     "fg": "报送工厂",
@@ -238,7 +240,6 @@ def data_map(f, t):
         "dates": ["fg", "date", "source", "row"],
     }[key]
     pages(data.search(d, term, list(d)), t, key, cols)
-    st.divider()
 
 
 def evidence(f, t):
@@ -357,7 +358,7 @@ def chart_panel(groups, t, plot):
 def risk_panel(f, t, plot):
     options = [k for k in ("model", "cc") if f[k].ne("").any()]
     if not options:
-        return pd.DataFrame()
+        return
     profile = tu_cluster_profile(st.session_state) if set(f.community.unique()) == {"TU"} else None
     with st.container(border=True, key="nea_product_risk"):
         left, right = st.columns([3, 1], vertical_alignment="center")
@@ -484,79 +485,150 @@ def risk_panel(f, t, plot):
                 key="nd_export_products",
                 on_click="ignore",
             )
-    if "cc" not in options:
-        return pd.DataFrame()
-    cc = signals if grain == "cc" else data.product_signals(f, "cc", profile)
+
+
+SOURCE_TABLE_CSS = """
+/* Source rows and inspection details inside the existing quality dashboard. */
+.nd-table {color:#182f55;background:white;border:1px solid #e0e7f2;border-radius:10px;overflow:hidden}
+.nd-grid {display:grid;grid-template-columns:1.05fr 1fr 1.4fr 1fr;align-items:center;gap:12px;min-height:44px;padding:9px 16px;font-size:15px;line-height:1.45}
+.nd-head {background:#f5f8fc;font-weight:600;color:#415574}
+.nd-cell {text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.nd-table details,.nd-table .nd-grid+.nd-grid {border-top:1px solid #e9eef6}
+.nd-table summary {list-style:none;cursor:pointer;position:relative;padding-right:34px}
+.nd-table summary::-webkit-details-marker {display:none}
+.nd-table summary::after {content:"›";position:absolute;right:15px;color:#5071a8;font-size:18px}
+.nd-table details[open] summary::after {transform:rotate(90deg)}
+.nd-table details[open] summary,.nd-table summary:hover {background:#f0f5ff}
+.nd-cell.bad {color:#b7382f;font-weight:650}
+.nd-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));padding:16px;gap:12px}
+.nd-facts b,.nd-facts span {font-size:14px;line-height:1.5;display:block;overflow-wrap:anywhere}
+.nd-facts span {color:#536885}
+@media(max-width:660px){.nd-grid{grid-template-columns:1fr 1fr;gap:5px 12px;font-size:14px;padding:10px}.nd-grid.nd-head{display:none}}
+"""
+
+
+def render_sources(f, selected, t):
+    """Extra source-level controls stay in the original Data Map popover."""
+    st.html("<style>" + SOURCE_TABLE_CSS + "</style>")
+    if not selected.empty:
+        evidence(selected, t)
+        with st.expander(t("产品明细", "Product details")):
+            risk_panel(selected, t, st.plotly_chart)
+        with st.expander(t("分环节检验明细", "Inspection detail by stage")):
+            chart_panel(stage_groups(selected), t, st.plotly_chart)
+    data_map(f, t)
+
+
+def stage_groups(f):
+    return {k: f[f.gate.eq(k)] for k in data.STAGES if f.gate.eq(k).any()}
+
+
+def gate_sources(f):
+    """Supply the dashboard's IQC / PQC / FQC columns with paired daily observations."""
+    d = f.loc[f.source.isin(["IQC", "PQC", "AQL"]) & f.date.notna()]
+    stage = d.source.replace("AQL", "FQC")
+    pqc = stage.eq("PQC")
+    valid = (pqc & d.inspected.gt(0) & d.defects.ge(0)) | (~pqc & d.fail.notna())
+    summary = pd.DataFrame({
+        "stage": stage, "supplier": d.fg, "date": d.date,
+        "defect_qty": d.defects.where(pqc, d.fail).where(valid, 0.),
+        "po_qty": d.inspected.where(pqc, 1.).where(valid, 0.),
+    })
+    # Unknown pairs contribute no exposure, including when the whole week is unknown.
+    keys = ["stage", "supplier", "date"]
+    summary = summary.groupby(keys, as_index=False, sort=False).sum().assign(rework_available=False)
+    named = ~d.defect.isin(["", "0", "无", "-"])
+    flagged = d.fail.eq(1) | d.defects.gt(0) | d.rework.gt(0)
+    pareto = d.loc[named & flagged, ["date", "fg", "defect"]].rename(
+        columns={"fg": "supplier", "defect": "defect_name"}
+    )
+    pareto["stage"] = stage.loc[pareto.index]
+    pareto = pareto.groupby(keys + ["defect_name"], sort=False).size().reset_index(name="defect_qty")
+    return summary, pareto.assign(category_type="defect")
+
+
+def cc_review(f, profile):
+    scores = data.product_signals(f, "cc", profile)
     if profile:
-        return cc[cc.lower.gt(0)]
-    return cc[cc.rejected.gt(0)]
+        scores = scores.loc[scores.lower.gt(0)].copy()
+    else:
+        scores = scores.loc[scores.rejected.gt(0)].copy()
+    scores["risk_score"] = scores.lower if profile else None
+    scores["native_cc"] = scores.cc
+    if f.fg.nunique() > 1:
+        scores["cc"] = scores.cc + " · " + scores.fg
+    scores.attrs.update(poc=bool(profile), poc_pending=bool(profile))
+    products, actions = [], []
+    for row in scores.head(5).itertuples():
+        rows = f.loc[f.fg.eq(row.fg) & f.cc.eq(row.native_cc)]
+        names = data.defects(rows)
+        inspections = rows[rows.source.eq("AQL")]
+        latest = inspections.date.max()
+        products.append({
+            "cc": row.cc, "supplier": row.fg,
+            "model": " / ".join(sorted(set(rows.model) - {""})),
+            "defects": row.points, "inspected": row.qty,
+            "top_defect": names.defect.iloc[0] if not names.empty else "—",
+            "risk_score": None, "risk_lower": getattr(row, "lower", None),
+            "risk_upper": getattr(row, "upper", None), "failed_inspections": row.rejected,
+        })
+        actions.append({
+            "cc": row.cc, "fqc_records": len(inspections) or None,
+            "latest_fqc_date": latest.date().isoformat() if pd.notna(latest) else None,
+        })
+    return scores, products, actions
 
 
-def summary(pack, narrative, t):
-    st.markdown(t("**当前范围 · 检验结果**", "**Inspection results**"))
-    lines = []
-    for s in pack["inspections"]:
-        gate = escape(label(s["gate"], t))
-        rate = f"{s['rate']:.2%}" if s["rate"] is not None else "—"
-        measure = t("疵点率", "Defect rate") if gate == "PQC" else t("通过率", "Pass rate")
-        lines.append(
-            f"<div class='nd-grid'><b>{gate}</b><span>{s['rows']:,} {t('条', 'rows')}</span><span>{measure}</span><b>{rate}</b></div>"
-        )
-    st.html('<div class="nd-table">' + "".join(lines) + "</div>")
-    if narrative.get("actions"):
-        st.markdown(t("**建议行动**", "**Recommended actions**"))
-        for item in narrative["actions"]:
-            st.text(
-                " · ".join(filter(None, [", ".join(map(str, item.get("priority_ccs", []))), item["action"]]))
-            )
+def render(f, scope, t, cards_ui, risk_ui, gate_ui, ai, with_zx):
+    from tu_risk_poc_ui import CSS
+    from tu_risk_reference import render_tu_scoring_reference
 
-
-def render(f, scope, sites, t, cards_ui, plot, ai):
     st.session_state["_active_ai_community"] = "NEA"
     if f.empty:
-        st.info(
-            t("当前工厂、产品和日期范围没有匹配的检验记录。", "No inspection records for this selection.")
-        )
+        st.info(t("当前工厂、产品和日期范围没有匹配的检验记录。", "No inspection records for this selection."))
         return
     names = sorted(f.fg.unique())
-    communities = sorted(t("未分组", "Unassigned") if v == "Unassigned" else v for v in f.community.unique())
-    group = communities[0] if len(communities) == 1 else "NEA"
-    title = " · ".join(names)
-    if len(names) <= 3:
-        st.markdown(
-            f'<div class="quality-community-heading">{escape(group)} · {escape(title)}</div>',
-            unsafe_allow_html=True,
-        )
-    groups = {k: f[f.gate.eq(k)] for k in data.STAGES if f.gate.eq(k).any()}
+    communities = sorted(f.community.unique())
+    heading = communities[0] if len(communities) == 1 else "NEA"
+    heading_text = {"TU": "TU · Textile Unit", "Unassigned": t("未分组", "Unassigned")}.get(heading, heading)
+    st.markdown(f'<div class="quality-community-heading">{escape(heading_text)}</div>', unsafe_allow_html=True)
+    if len(names) == 1:
+        code = next((r["code"] for r in data.manifest()["register"] if r["supplier"] == names[0]), "")
+        site = names[0].split(" (")[0]
+        st.caption(t(f"{site}（{code}）", f"{site} ({code})") if code else site)
+    else:
+        st.caption(t(f"{len(names)} 家工厂", f"{len(names)} factories"))
+    groups = stage_groups(f)
     stats = [data.stats(d, k) for k, d in groups.items()]
     cards = [card(groups[s["gate"]], s, t) for s in stats]
     st.subheader("Problem Card")
-    cards_ui(cards, variant="nea-cards nea-count-" + str(len(cards)))
-    evidence(f, t)
-    cc = risk_panel(f, t, plot)
-    chart_panel(groups, t, plot)
-    selected = {**scope.facts(), "communities": sorted(f.community.unique()), "suppliers": list(sites)}
+    cards_ui(cards, variant="zx-top")
+
+    profile = tu_cluster_profile(st.session_state) if communities == ["TU"] else None
+    if not with_zx:
+        st.markdown("<style>" + CSS + "</style>", unsafe_allow_html=True)
+    with st.container(key="nea_distribution_panel" if with_zx else "tu_poc_distribution_panel"):
+        st.subheader(t("产品风险分布", "Product Risk Distribution"))
+        st.info(t("当前范围没有同时可计算两轴的记录，保留空图。", "No records with both scores; the plot remains empty."))
+        if profile and not with_zx:
+            render_tu_scoring_reference(t, profile)
+
+    scores, products, actions = cc_review(f, profile)
+    risk_ui(scores, "NEA")
+    summary, pareto = gate_sources(f)
+    gate_ui(summary, pareto, names, scope.start, scope.end, analysis_kind="NEA")
+    selected = {**scope.facts(), "communities": communities}
     pack = {
-        "inspections": stats,
-        "ps_actions": [],
-        "aql_recommendations": [],
-        "product_risks": cc.head(5).to_dict("records"),
+        "inspections": stats, "ps_actions": actions, "aql_recommendations": [],
+        "product_risks": products, "risk_poc": bool(profile),
         "coverage": "No customer returns, NQC, IV or Strategy feed. TU score bounds reflect only known weights. Elsewhere prioritize observed failures.",
     }
     st.session_state["_quality_chat_gate_metrics"]["NEA"] = stats
-    ai(
-        "NEA",
-        {
-            "community": "NEA",
-            "scope": selected,
-            "report_pack": pack,
-            "source_rows": len(f),
-            "quality_analysis_scope": selected,
-            "quality_cc_mapping": {
-                k: {"source_rows": len(v), "records_with_cc": int(v.cc.ne("").sum())}
-                for k, v in groups.items()
-            },
+    ai("NEA", {
+        "community": "NEA", "scope": selected, "report_pack": pack, "source_rows": len(f),
+        "quality_analysis_scope": selected,
+        "quality_cc_mapping": {
+            k: {"source_rows": len(v), "records_with_cc": int(v.cc.ne("").sum())}
+            for k, v in groups.items()
         },
-        cards,
-        cc,
-    )
+    }, cards, scores)

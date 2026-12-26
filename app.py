@@ -14524,7 +14524,8 @@ def render_quality_gate_analysis(
     iqc_inspections: pd.DataFrame | None = None,
 ) -> None:
     is_cpt = analysis_kind.upper() == "CPT"
-    is_tu = analysis_kind.upper() == "TU"
+    is_feed = analysis_kind == "NEA"
+    is_tu = analysis_kind.upper() == "TU" or is_feed
     if is_tu:
         heading_cn, heading_en = "质量分析", "Quality Analysis"
         subheading_cn = "按照 IQC、PQC、FQC 查看来料、制程和成品的每周趋势与问题结构。"
@@ -14565,6 +14566,10 @@ def render_quality_gate_analysis(
             st.button(t("清除 CC 选择", "Clear CC selection"), key="tu_clear_quality_focus",
                       on_click=clear_cluster_focus, args=(st.session_state,), use_container_width=True)
     chart_key_prefix = "tu_zx" if is_tu else "cpt" if is_cpt else "fg"
+    if is_feed and "TU" in st.session_state.get("_unified_report_facts", {}):
+        chart_key_prefix = "nea"
+        for stage, meta in stage_meta.items():
+            meta["key"] = "nea_" + stage.lower()
     with st.container(key=f"{chart_key_prefix}_quality_gates"):
         stage_columns = st.columns(3, gap="medium")
     tu_notes = {
@@ -14597,7 +14602,7 @@ def render_quality_gate_analysis(
                     & pareto["date"].notna()
                     & pareto["date"].dt.date.between(start_date, end_date)
                 ].copy()
-                tu_iqc = is_tu and stage == "IQC"
+                tu_iqc = is_tu and stage == "IQC" and not is_feed
                 iqc_periods = (
                     zx_iqc_weekly_rates(iqc_inspections, start_date, end_date)
                     if tu_iqc and iqc_inspections is not None else pd.DataFrame()
@@ -14608,12 +14613,17 @@ def render_quality_gate_analysis(
                     render_empty_quality_gate(stage, f"{chart_key_prefix}_{stage}", is_tu=is_tu, unavailable_reason=reason)
                     continue
 
-                measured, periods = gate_metrics(stage_summary, stage, frequency="W-SUN" if is_tu else "M")
+                decision_rate = is_feed and stage in ("IQC", "FQC")
+                measured, periods = gate_metrics(stage_summary, "FQC" if decision_rate else stage, frequency="W-SUN" if is_tu else "M")
+                if is_feed:
+                    # The trend uses valid pairs only. The Pareto counts named issue records.
+                    defect_total = float(stage_pareto.defect_qty.sum())
+                else:
+                    defect_total = float(stage_summary["defect_qty"].sum(min_count=1))
                 po_total = measured["denominator"]
-                defect_total = float(stage_summary["defect_qty"].sum(min_count=1))
                 has_denominator = measured["complete_denominator"]
                 defect_rate = measured["rate"]
-                is_rate = stage != "IQC"
+                is_rate = decision_rate or stage != "IQC"
                 rework_rows = stage_summary[stage_summary["rework_available"]].copy()
                 rework_rate = np.nan
                 if not rework_rows.empty:
@@ -14621,7 +14631,7 @@ def render_quality_gate_analysis(
                     rework_total = float(rework_rows["rework_qty"].sum(min_count=1))
                     rework_rate = rework_total / rework_denominator if rework_denominator > 0 else np.nan
 
-                rate_label = t("疵点率", "Defect-point rate")
+                rate_label = t("未通过率", "Failure rate") if decision_rate else t("疵点率", "Defect-point rate")
                 count_label = t("异常记录数（QTY）", "Exception records (QTY)") if is_tu else t("问题数量（QTY）", "Issue quantity (QTY)")
                 metric_items = [(rate_label, rate_text(defect_rate))] if is_rate else [(count_label, f"{measured['quantity']:,.0f}" if pd.notna(measured["quantity"]) else "—")]
                 if stage != "IQC" and pd.notna(rework_rate):
@@ -14632,7 +14642,9 @@ def render_quality_gate_analysis(
                         "displayed_metrics": dict(metric_items), "quantity": measured["quantity"],
                         "denominator": po_total, "complete_denominator": has_denominator}))
                 metric_help = (t("疵点数量合计 ÷ 有效抽检数量合计；0 疵点 / 0 抽检量的记录不产生检验量。", "Total defect points / total valid sampled units; zero-defect, zero-sample records contribute no exposure.")
-                               if is_tu and stage == "FQC" else "")
+                               if is_tu and not is_feed and stage == "FQC" else "")
+                if decision_rate:
+                    metric_help = t("未通过记录数 ÷ 有效判定数。", "Failed inspections divided by valid decisions.")
                 metric_html = "".join(
                     f'<div class="bme-fg-metric"><div class="bme-fg-metric-label">{html.escape(label)}</div>'
                     f'<div class="bme-fg-metric-value" title="{html.escape(metric_help, quote=True)}">{html.escape(value)}</div></div>'
@@ -14654,6 +14666,8 @@ def render_quality_gate_analysis(
                 period_axis = "week" if is_tu else "month"
                 period_title = t("周次", "Week") if is_tu else t("月份", "Month")
                 trend_y_title = t("疵点率（%）", "Defect-point rate (%)") if trend_is_rate else t("数量（QTY）", "QTY")
+                if decision_rate:
+                    trend_y_title = t("未通过率（%）", "Failure rate (%)")
                 trend = pd.DataFrame({
                     period_axis: trend_periods.index.to_timestamp() if not trend_periods.empty else pd.DatetimeIndex([]),
                     primary_metric: trend_periods[trend_column].values if not trend_periods.empty else [],
@@ -14741,7 +14755,7 @@ def render_quality_gate_analysis(
                     )
                     st.session_state["_pending_chart_context"] = {"kind": "pareto", "stage": stage, "supplier": selected_suppliers,
                         "names": ranked.defect_name.tolist(), "total": defect_total, "category_type": category_type,
-                        "traceability_missing": is_tu and stage == "IQC", "composite_descriptions": is_tu and stage == "FQC", "unit": t("条异常记录", "exception records") if is_tu and stage == "IQC" else t("个源问题", "source issues")}
+                        "traceability_missing": is_tu and not is_feed and stage == "IQC", "composite_descriptions": is_tu and stage == "FQC", "unit": t("条异常记录", "exception records") if is_feed or (is_tu and stage == "IQC") else t("个源问题", "source issues")}
                     render_unified_plotly(pareto_fig, use_container_width=True, config={"displayModeBar": False}, key=f"{chart_key_prefix}_pareto_{stage}", insight_group=gate_charts)
 
                 render_chart_ai(build_gate_insight_facts(stage, f"{chart_key_prefix}_{stage}_gate", gate_charts))
@@ -14751,6 +14765,8 @@ def render_quality_gate_analysis(
                         unsafe_allow_html=True,
                     )
 
+                if is_feed:
+                    continue
                 if is_tu:
                     note = tu_notes[stage] + t(" Pareto 显示 Top 5，累计占比以当前环节全部问题为分母。", " Pareto shows Top 5; cumulative share uses all issues in this gate.")
                     note += t(" 趋势按周一至周日汇总，首末周仅包含当前日期筛选内的记录。", " Trends aggregate Monday–Sunday; boundary weeks include only records within the selected dates.")
@@ -21425,7 +21441,7 @@ def render_three_part_report(community, pack, narrative, control_evidence=None):
         t("建议按 CC/批次追溯主要疵点与检验记录，由质量负责人确认 CP 控制点，再用同口径复检和客户反馈验证措施。", "Trace leading defects and inspections by CC/batch; have the quality lead confirm CP controls, then verify effectiveness using comparable repeat inspections and customer feedback."),
         t("新 POC 评分未用于改变抽样标准；继续使用已批准的抽样政策。", "The new POC score does not change sampling standards; retain the approved sampling policy.") if is_poc else t("动态 AQL 沿用原版风险规则，仅为建议；最终抽样需核对批量、检验水平、样本代码与批准的 Ac/Re 表。", "Dynamic AQL retains the original risk rules as recommendations; final sampling requires lot size, inspection level, sample code and approved Ac/Re tables.") if community == "TU" else t("BME 尚未接入可核对的 CC → CP 链路及动态 AQL 规则，保留空值，不套用 TU 标准。", "BME lacks an auditable CC → CP link and dynamic AQL rule. Missing fields remain unavailable.")
     ]
-    markup = (f'<div class="quality-report-overview"><section class="quality-report-section quality-report-risks"><h3>{e(t("1. 待复核 CC Top 5 · POC 暂排", "1. Top 5 CCs for Review · POC Trial") if is_poc else t("1. 高风险 CC Top 5", "1. Top 5 High-Risk CCs"))}</h3>{risk_table}</section>'
+    markup = (f'<div class="quality-report-overview"><section class="quality-report-section quality-report-risks"><h3>{e(t("1. 待复核 CC Top 5 · POC 暂排", "1. Top 5 CCs for Review · POC Trial") if is_poc else t("1. 待复核 CC Top 5", "1. Top 5 CCs for Review") if community == "NEA" else t("1. 高风险 CC Top 5", "1. Top 5 High-Risk CCs"))}</h3>{risk_table}</section>'
         f'<div class="quality-report-secondary"><section class="quality-report-section quality-report-evidence-panel"><h3>{e(t("2. Decathlon & 工厂已做行动", "2. Recorded Decathlon & Factory Actions"))}</h3>{evidence_table}</section>'
         f'<section class="quality-report-section quality-report-plan-panel"><h3>{e(t("3. 推荐行动计划", "3. Recommended Action Plan"))}</h3>{plan_table}{ai_html}</section></div>'
         '</div>')
@@ -21447,7 +21463,8 @@ def render_unified_ai_report(community: str, facts: dict, cards: list[dict], ris
     fingerprint = _ai_fingerprint({"facts": payload, "language": st.session_state.lang})
     reports = st.session_state.setdefault("_unified_reports", {})
     report = reports.get(fingerprint)
-    with st.container(border=True, key=f"{community.lower()}_overall_ai_report"):
+    panel_key = "bme" if community == "NEA" and "BME" not in st.session_state["_unified_report_facts"] else community.lower()
+    with st.container(border=True, key=f"{panel_key}_overall_ai_report"):
         title, button = st.columns([0.78, 0.22], vertical_alignment="center")
         with title:
             report_status = t("AI 已生成 · ", "AI generated · ") + f"{report['model']} · {report['generated_at']}" if report else ""
@@ -21493,10 +21510,6 @@ def render_unified_ai_report(community: str, facts: dict, cards: list[dict], ris
                 # credentials, request bodies or provider responses.
                 print("Quality AI response rejected:", type(error).__name__, str(error) if isinstance(error, ValueError) else "provider request failed", flush=True)
                 st.warning(t("AI 服务暂未返回完整有效的分析，保留三段式数据报告；可稍后重试。", "The AI response was incomplete or invalid. The three-part data report is retained; try again later."))
-        if community == "NEA":
-            import nea_dashboard_ui
-            nea_dashboard_ui.summary(pack, report["narrative"] if report else {}, t)
-            return
         evidence = report_control_evidence(ROOT, graph_source, pack["product_risks"]) if graph_source is not None else None
         render_three_part_report(community, pack, report["narrative"] if report else {"actions": []}, evidence)
 
@@ -21543,7 +21556,7 @@ def render_unified_header(include_data_map=True):
     with st.container(key="quality_header"):
         brand, source_map, language = st.columns([0.64, 0.18, 0.18], gap="small", vertical_alignment="center")
         with brand:
-            st.markdown('<div class="quality-brand-lockup"><div class="quality-brand-kicker">DECATHLON</div><div class="quality-brand">NEA QUALITY</div><div class="quality-brand-sub">Quality Dashboard</div></div>', unsafe_allow_html=True)
+            st.markdown('<div class="quality-brand-lockup"><div class="quality-brand-kicker">DECATHLON</div><div class="quality-brand">NEA QUALITY</div><div class="quality-brand-sub">TU / BME Quality Dashboard</div></div>', unsafe_allow_html=True)
         data_map_slot = None
         if include_data_map:
             with source_map, st.container(key="quality_data_map_access"):
@@ -21583,11 +21596,12 @@ def render_unified_filters(nea_rows):
             return codes[site] + " · " + site.split(" (")[0]
         return site
 
-    choices = ["TU", "BME", *sorted(set(nea_rows.community.unique()) - {"TU", "BME"})]
+    source_communities = sorted(nea_rows.community.unique())
+    choices = ["TU", "BME", "NEA", *[c for c in source_communities if c not in ("TU", "BME")]]
     default = ["BME"] if get_active_scope_key() == "BME_CMW" else ["TU"]
     requested = st.query_params.get("community", "")
     if requested == "all":
-        default = []
+        default = ["NEA"]
     elif requested in choices:
         default = [requested]
     if "quality_communities" not in st.session_state:
@@ -21607,12 +21621,14 @@ def render_unified_filters(nea_rows):
     def switch_community():
         clear_cluster_focus(st.session_state)
         choices = st.session_state.get("quality_communities", [])
+        # NEA is the all-feeds shortcut, not a second copy of the selected community.
+        if "NEA" in choices and len(choices) > 1:
+            choices = ["NEA"] if choices[-1] == "NEA" else [c for c in choices if c != "NEA"]
+            st.session_state["quality_communities"] = choices
         target = "BME_CMW" if choices == ["BME"] else "ZX"
         st.query_params["scope"] = target
         if len(choices) == 1:
             st.query_params["community"] = choices[0]
-        elif not choices:
-            st.query_params["community"] = "all"
         else:
             st.query_params.pop("community", None)
         st.session_state["_unified_url_scope"] = target
@@ -21622,19 +21638,20 @@ def render_unified_filters(nea_rows):
     def multi_filter(label, options, key, format_func=None, on_change=None):
         selected = [v for v in st.session_state.get(key, []) if v in options]
         st.session_state[key] = selected
-        placeholder = t("全部", "All")
+        placeholder = t("选择 Community", "Select community") if key == "quality_communities" else t("全部", "All")
         return st.multiselect(label, options, key=key, format_func=format_func or str, on_change=on_change, placeholder=placeholder)
 
     data_map_slot = render_unified_header()
-    filter_panel = st.container(key="quality_unified_filter")
-    with filter_panel:
+    with st.container(key="quality_unified_filter"):
         c1, c2, c3, c4 = st.columns(4, gap="small")
         with c1:
             communities = multi_filter("Community", choices, "quality_communities",
-                lambda v: t("未分组", "Unassigned") if v == "Unassigned" else v, on_change=switch_community) or choices
+                lambda v: t("未分组", "Unassigned") if v == "Unassigned" else v, on_change=switch_community)
+        feeds = source_communities if "NEA" in communities else communities
         selected_types = [v for v in st.session_state.get("quality_product_types", []) if v in ["FG", "CPT"]]
         legacy_bme = ["CMW", "FSD", "TEKTRO"] if "BME" in communities else []
-        connected = nea.suppliers(nea_rows, communities) if not selected_types or "FG" in selected_types else []
+        nea_sites = nea.parties(nea_rows)
+        connected = sorted(k for k,v in nea_sites.items() if v in feeds) if not selected_types or "FG" in selected_types else []
         suppliers = (["ZX"] if "TU" in communities else []) + legacy_bme
         if selected_types:
             suppliers = [v for v in suppliers if SUPPLIER_PRODUCT_TYPES.get(v) in selected_types]
@@ -21642,30 +21659,21 @@ def render_unified_filters(nea_rows):
         with c2:
             selected_suppliers = multi_filter(t("供应商", "Supplier Code"), suppliers, "quality_suppliers", supplier_label)
         active = selected_suppliers or suppliers
-    # Distinct scopes use different denominators and period anchors. Decouple
-    # Zhongxing and BME from the incoming feeds without splitting navigation.
-    sites = [v for v in connected if v in active]
-    groups = {}
-    if sites:
-        groups["nea"] = t(f"NEA · {len(sites)} 家工厂", f"NEA · {len(sites)} sites")
-    if "ZX" in active:
-        groups["zx"] = t("ZX · 中兴", "ZX · Zhongxing")
-    if any(v in legacy_bme for v in active):
-        groups["bme"] = "BME"
-    group = next(iter(groups), None)
-    if len(groups) > 1:
-        group = st.segmented_control(t("工厂范围", "Plant group"), list(groups), default=group,
-            format_func=groups.get, key="quality_plant_group", label_visibility="collapsed") or group
-    tu_visible, bme_visible = group == "zx", group == "bme"
-    with st.spinner(t("正在读取质量数据…", "Loading quality data…")):
-        inputs = load_dashboard_inputs(group)
-    tu_finished = tu_voice = tu_incoming = jdy = bme_events = pd.DataFrame()
-    if tu_visible:
-        tu_finished, tu_voice, tu_incoming, jdy, _ = inputs
-    if bme_visible:
-        bme_events, _, _, (fsd_fqc, fsd_rpm, _) = inputs
-    with filter_panel:
-        source = nea.select(nea_rows, communities, sites) if group == "nea" else nea_rows.iloc[:0]
+        # The untouched TU selection still opens the original Zhongxing dashboard.
+        # Explicit supplier or community selections request the matching feeds.
+        sites = [v for v in connected if v in active and (
+            selected_suppliers or "NEA" in communities or nea_sites[v] not in ("TU", "BME")
+        )]
+        tu_visible = "ZX" in active
+        bme_visible = any(v in legacy_bme for v in active)
+        inputs = {}
+        if tu_visible:
+            inputs["zx"] = load_dashboard_inputs("zx")
+            tu_finished, tu_voice, tu_incoming, jdy, _ = inputs["zx"]
+        if bme_visible:
+            inputs["bme"] = load_dashboard_inputs("bme")
+            bme_events, _, _, (fsd_fqc, fsd_rpm, _) = inputs["bme"]
+        source = nea.select(nea_rows, feeds, sites) if sites else nea_rows.iloc[:0]
         cc_options, model_options = set(), set()
         if tu_visible:
             for d, col in [(tu_finished, "product_code"), (tu_voice, "product_code"), (jdy, "cc")]:
@@ -21693,15 +21701,23 @@ def render_unified_filters(nea_rows):
             models = multi_filter("Model", sorted(model_options), "quality_models")
         if models:
             source = source[source.model.isin(models)]
-        dated = [source.date.max()] if source.date.notna().any() else []
-        for visible, frames in [(tu_visible, [tu_finished, tu_incoming, jdy]), (bme_visible, [bme_events])]:
-            if visible:
-                for frame in frames:
-                    if "date" in frame:
-                        dated.extend(business_dates(frame["date"]).dropna().tolist())
-        today = nea.data_day() if group == "nea" else dt.date.today()
-        eligible = [d.date() for d in dated if d.date() <= today]
-        anchor = max(eligible) if eligible else today
+        # A different feed's last observation must not shift the existing ZX window.
+        dates = []
+        frames = ([tu_finished, tu_incoming, jdy] if tu_visible else []) + ([bme_events] if bme_visible else [])
+        for frame in frames:
+            if "date" in frame:
+                dates.extend(business_dates(frame["date"]).dropna().tolist())
+        existing_dates = [d.date() for d in dates if d.date() <= dt.date.today()]
+        inspection_dates = []
+        if source.date.notna().any():
+            inspection_dates = [source.date.min().date(), source.date.max().date()]
+        def bounds(days, fallback, period):
+            end = max(days, default=fallback)
+            if period == "All":
+                return min(days, default=end), end
+            if period == "YTD":
+                return dt.date(end.year, 1, 1), end
+            return (pd.Timestamp(end) - pd.DateOffset(years=1) + pd.Timedelta(days=1)).date(), end
         with st.container(key="quality_filter_details"):
             p1, p2, p3, p4 = st.columns([1, 1, 1.55, 0.7], gap="small", vertical_alignment="bottom")
             with p1:
@@ -21710,12 +21726,8 @@ def render_unified_filters(nea_rows):
             with p2:
                 period = st.selectbox(t("日期周期", "Period"), ["R12M", "YTD", "Custom", "All"],
                     format_func=lambda x: t("全部日期", "All dates") if x == "All" else x, key="quality_period")
-            start = dt.date(anchor.year, 1, 1) if period == "YTD" else (pd.Timestamp(anchor) - pd.DateOffset(years=1) + pd.Timedelta(days=1)).date()
-            end = anchor
-            if period == "All":
-                if source.date.notna().any():
-                    dated.append(source.date.min())
-                start = min((v.date() for v in dated if v.date() <= today), default=anchor)
+            first, last = bounds(inspection_dates, nea.data_day(), period)
+            start, end = bounds(existing_dates, dt.date.today(), period) if frames else (first, last)
             with p3:
                 if period == "Custom":
                     dates = st.date_input(t("日期范围", "Date Range"), value=(start, end), key="quality_dates", format="YYYY-MM-DD")
@@ -21728,33 +21740,43 @@ def render_unified_filters(nea_rows):
             with p4:
                 with st.container(key="quality_filter_reset"):
                     st.button(t("重置筛选", "Reset Filters"), icon=":material/restart_alt:", key="quality_reset_filters", on_click=reset_filters, use_container_width=True)
-    if group == "nea":
-        communities = sorted({v for k,v in nea.parties(nea_rows).items() if k in sites})
-        selected_suppliers = sites
-    elif group in ("zx", "bme"):
-        communities = ["TU" if tu_visible else "BME"]
-        selected_suppliers = [v for v in selected_suppliers if v in (["ZX"] if tu_visible else legacy_bme)]
-    scope = DashboardScope(communities=tuple(communities), suppliers=tuple(selected_suppliers), ccs=tuple(ccs),
-        models=tuple(models), period=period, start=start, end=end, product_types=tuple(product_types))
-    return scope, data_map_slot, group, inputs
+    legacy = (["TU"] if tu_visible else []) + (["BME"] if bme_visible else [])
+    scope = DashboardScope(communities=tuple(legacy), suppliers=tuple(v for v in selected_suppliers if v not in sites),
+        ccs=tuple(ccs), models=tuple(models), period=period, start=start, end=end, product_types=tuple(product_types))
+    inspection = None
+    if sites:
+        if period == "Custom":
+            first, last = start, end
+        inspection = DashboardScope(tuple(sorted({nea_sites[v] for v in sites})), tuple(sites), tuple(ccs),
+            tuple(models), period=period, start=first, end=last, product_types=tuple(product_types))
+    return scope, data_map_slot, inspection, inputs
 
 
 def render_unified_risk_pareto(risks: pd.DataFrame, community: str) -> pd.DataFrame:
     is_poc = bool(risks.attrs.get("poc"))
     pending = bool(risks.attrs.get("poc_pending"))
     score_label = t("已知风险贡献", "Known risk contribution") if pending else t("风险分", "Risk Score")
-    render_chart_heading(
-        "Top 风险 CC 帕累托", "Top Risk CC Pareto",
-        "按三维 POC 已知贡献暂排 CC；未完整得分显示待确认。" if is_poc else "按聚类风险分定位优先复核的 CC。", "Trial CC ranking by known three-dimension contributions; incomplete scores remain pending." if is_poc else "Rank CCs for investigation using cluster risk scores.",
-        "按风险分降序排列，默认显示前 10 个 CC，也可查看全部；BME 使用源 code 作为 CC。", "Descending cluster risk score; show the top 10 CCs by default or all CCs. BME retains source codes as CCs.",
-        "CC 粒度单独重算客户端、Strategy、PQC/AQL；不相加 Model 分。缺失项保持未知，已知贡献累计占比不代表完整风险占比。" if is_poc else "使用当前筛选下的基准风险分，独立于聚类设置页的权重。少于 10 个时全部显示；占比为所展示风险分合计 ÷ 全部可计算 CC 风险分合计。", "Recompute each CC from client, Strategy and PQC/AQL records; never add Model scores. Unknown inputs remain unknown; known-contribution shares are not complete-risk shares." if is_poc else "Use baseline risk scores independently of the cluster settings page. Show all when fewer than 10 are available; contribution = displayed score sum / total scored CC score sum.",
-        "TU PQC + AQL + Customer N0 + IV + Strategy follow-up" if community == "TU" else "BME FSD / CMW Cluster",
-        f"{community.lower()}_unified_pareto_info",
-    )
+    observations = community == "NEA" and not is_poc
+    if observations:
+        score_label = t("未通过记录", "Failed inspections")
+        render_chart_heading("Top 异常 CC 帕累托", "Top CCs by Failed Inspections",
+            "按未通过记录数查看 CC。", "Review CCs by failed inspection count.",
+            "同一 CC 按工厂分别统计。", "Count each factory and CC separately.",
+            "只统计明确未通过的记录。", "Only explicit failed decisions are counted.",
+            "NEA · IQC / FQC / Machine / Lab", "nea_unified_pareto_info")
+    else:
+        render_chart_heading(
+            "Top 风险 CC 帕累托", "Top Risk CC Pareto",
+            "按三维 POC 已知贡献暂排 CC；未完整得分显示待确认。" if is_poc else "按聚类风险分定位优先复核的 CC。", "Trial CC ranking by known three-dimension contributions; incomplete scores remain pending." if is_poc else "Rank CCs for investigation using cluster risk scores.",
+            "按风险分降序排列，默认显示前 10 个 CC，也可查看全部；BME 使用源 code 作为 CC。", "Descending cluster risk score; show the top 10 CCs by default or all CCs. BME retains source codes as CCs.",
+            "CC 粒度单独重算客户端、Strategy、PQC/AQL；不相加 Model 分。缺失项保持未知，已知贡献累计占比不代表完整风险占比。" if is_poc else "使用当前筛选下的基准风险分，独立于聚类设置页的权重。少于 10 个时全部显示；占比为所展示风险分合计 ÷ 全部可计算 CC 风险分合计。", "Recompute each CC from client, Strategy and PQC/AQL records; never add Model scores. Unknown inputs remain unknown; known-contribution shares are not complete-risk shares." if is_poc else "Use baseline risk scores independently of the cluster settings page. Show all when fewer than 10 are available; contribution = displayed score sum / total scored CC score sum.",
+            "NEA · PQC / AQL" if community == "NEA" else "TU PQC + AQL + Customer N0 + IV + Strategy follow-up" if community == "TU" else "BME FSD / CMW Cluster",
+            f"{community.lower()}_unified_pareto_info",
+        )
     mode = st.segmented_control("CC", ["top", "all"], default="top", format_func=lambda v: "Top 10 CC" if v == "top" else t("全部 CC", "All CC"), key=f"{community.lower()}_risk_pareto_mode", label_visibility="collapsed")
-    ranked, stats = ranked_cc_risk(risks, "cc", "risk_score", top_only=mode != "all")
+    ranked, stats = ranked_cc_risk(risks, "cc", "rejected" if observations else "risk_score", top_only=mode != "all")
     if ranked.empty:
-        st.info(t("当前范围没有具备 CC / code 和聚类风险分的数据。", "No CC/code with a cluster risk score is available in this selection."))
+        st.info(t("没有可排名的 CC。", "No rankable CCs.") if community == "NEA" else t("当前范围没有具备 CC / code 和聚类风险分的数据。", "No CC/code with a cluster risk score is available in this selection."))
         render_chart_ai({"id": f"{community.lower()}_risk_pareto_empty", "empty": True})
         return ranked
     share = f"{stats['share']:.0%}" if stats["share"] is not None else "—"
@@ -21767,6 +21789,9 @@ def render_unified_risk_pareto(risks: pd.DataFrame, community: str) -> pd.DataFr
         fig.data[0].text = None
     st.session_state["_pending_chart_summary"] = t(f"展示 {stats['selected']} / {stats['total']} 个 CC，贡献 {share} 的{score_label}；首位 {ranked.iloc[0]['cc']}（{ranked.iloc[0]['risk_score']:.1f}）。" + ("缺失项待确认，这个暂排不证明完整风险顺序。" if pending else "分数仅用于复核优先级。"), f"Showing {stats['selected']} / {stats['total']} CCs, contributing {share} of {score_label}. First: {ranked.iloc[0]['cc']} ({ranked.iloc[0]['risk_score']:.1f}). " + ("Missing inputs are pending; this order does not establish total-risk order." if pending else "Scores prioritize review only."))
     st.session_state["_pending_chart_context"] = {"kind": "pareto", "measure": "risk_score", "poc_pending": pending, "names": ranked.cc.tolist(), "total": stats["score_total"] if "score_total" in stats else float(risks.risk_score.fillna(0).sum())}
+    if observations:
+        st.session_state["_pending_chart_context"].update(measure="failed_inspections", unit=score_label)
+        st.session_state["_pending_chart_summary"] = chip
     render_unified_plotly(fig, use_container_width=True, config={"displayModeBar": False}, key=f"{community.lower()}_unified_risk_pareto")
     st.markdown(quality_pareto_rows_html(ranked, name_col="cc", qty_col="risk_score", value_format=".1f"), unsafe_allow_html=True)
     return risks
@@ -21817,7 +21842,8 @@ def render_unified_defect_pareto(cases: pd.DataFrame, scope: DashboardScope, com
 
 
 def render_unified_risk_panel(risks: pd.DataFrame, community: str) -> pd.DataFrame:
-    with st.container(border=True, key=f"{community.lower()}_cc_pareto_panel"):
+    key = "tu" if community == "NEA" and "TU" not in st.session_state["_unified_report_facts"] else community.lower()
+    with st.container(border=True, key=f"{key}_cc_pareto_panel"):
         return render_unified_risk_pareto(risks, community)
 
 
@@ -22114,33 +22140,44 @@ def render_unified_dashboard():
     import nea_dashboard as nea
     import nea_dashboard_ui as nea_ui
 
-    nea_rows = nea.snapshot(nea.version())
-    scope, data_map_slot, group, inputs = render_unified_filters(nea_rows)
+    if getattr(nea_ui, "DASHBOARD_TEMPLATE", None) != "original-v1":
+        importlib.reload(nea_ui)
+    with st.spinner(t("正在读取质量数据…", "Loading quality data…")):
+        nea_rows = nea.snapshot(nea.version())
+    scope, data_map_slot, inspection, inputs = render_unified_filters(nea_rows)
+    selected = nea.scoped(nea_rows, inspection) if inspection else None
     with data_map_slot, st.container(key="quality_top_data_map"):
-        nea_ui.data_map(nea_rows, t)
-        if group == "zx":
-            finished, voice, incoming, jdy, iv = inputs
-            st.subheader(t("ZX 数据地图", "ZX Data Map"))
+        if "TU" in scope.communities:
+            finished, voice, incoming, jdy, iv = inputs["zx"]
+            if len(scope.communities) > 1:
+                st.subheader(t("TU 数据地图", "TU Data Map"))
             jdy = render_scope_data_map("ZX", finished, voice, incoming, start_date=scope.start, end_date=scope.end, expandable=False)
-        if group == "bme":
-            events, nc, orders, cluster = inputs
-            st.subheader(t("BME 数据地图", "BME Data Map"))
+        if "BME" in scope.communities:
+            events, nc, orders, cluster = inputs["bme"]
+            if len(scope.communities) > 1:
+                st.subheader(t("BME 数据地图", "BME Data Map"))
             _render_bme_data_map(events, nc, orders)
+        if inspection:
+            nea_ui.render_sources(nea_rows, selected, t)
     st.session_state["_unified_scope"] = scope.facts()
-    if group == "nea":
-        nea_ui.render(nea.scoped(nea_rows, scope), scope, scope.suppliers, t,
-            render_kpi_cards, render_unified_plotly, render_unified_ai_report)
-    elif group == "zx":
+    if not scope.communities and not inspection:
+        st.info(t("请选择 TU 或 BME 查看质量分析。", "Select TU or BME to view quality analysis."))
+    if "TU" in scope.communities:
         render_unified_tu(scope, finished, voice, incoming, jdy, iv)
-    elif group == "bme":
+    if "BME" in scope.communities:
         render_unified_bme(scope, events, nc, orders, cluster)
-    else:
-        st.info(t("请调整 Community 或 FG / CPT 筛选。", "Adjust the community or FG / CPT filter."))
+    if inspection:
+        st.session_state["_unified_scope"] = inspection.facts()
+        nea_ui.render(selected, inspection, t, render_kpi_cards, render_unified_risk_panel,
+                      render_quality_gate_analysis, render_unified_ai_report, "TU" in scope.communities)
     st.session_state.pop("_active_ai_community", None)
-    if group:
+    if scope.communities or inspection:
+        chat_scope = scope.facts() if scope.communities else inspection.facts()
+        if scope.communities and inspection:
+            chat_scope["inspections"] = inspection.facts()
         render_quality_chatbot(ROOT, {
-            "scope": scope.facts(),
-            "focused_cc": st.session_state.get(FOCUS_KEY, "") if group == "zx" else "",
+            "scope": chat_scope,
+            "focused_cc": st.session_state.get(FOCUS_KEY, "") if "TU" in scope.communities else "",
             "communities": st.session_state.get("_quality_chat_payloads", {}),
         }, t, get_qwen_api_key, get_secret_value, post_json)
 
