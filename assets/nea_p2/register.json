@@ -1,0 +1,691 @@
+{
+  "as_of": "2026-12-26",
+  "files": [
+    "List of suppliers P2.xlsx",
+    "P2_Quality_data_import_SOP_CHISAGE_HN_60986.xlsx",
+    "P2_Quality_data_import_SOP_GROUP_FU_72809.xlsx",
+    "P2_Quality_data_import_SOP_HUILU_61405.xlsx",
+    "P2_Quality_data_import_SOP_JASAN.xlsx",
+    "P2_Quality_data_import_SOP_LAOSHAN_MINERAL_WATER_259327.xlsx",
+    "P2_Quality_data_import_SOP_MAGENE_49217.xlsx",
+    "P2_Quality_data_import_SOP_OTIS_248995.xlsx",
+    "P2_Quality_data_import_SOP_SEMS_72784.xlsx",
+    "P2_Quality_data_import_SOP_SOUTH_CHINA_76438.xlsx",
+    "P2_Quality_data_import_SOP_STG_48136.xlsx",
+    "P2_Quality_data_import_SOP_UNITEX_JL.xlsx",
+    "P2_Quality_data_import_SOP_XINGXING_70843.xlsx",
+    "P2_Quality_data_import_SOP_XINGXING_70843_Mapped.xlsx"
+  ],
+  "original": "P2_Quality_data_import_SOP_XINGXING_70843.xlsx",
+  "register": [
+    {
+      "supplier": "HUILU",
+      "community": "PHP",
+      "process": "PO",
+      "row": 2,
+      "provided": "Yes",
+      "api": "NO",
+      "code": "61405",
+      "file": "P2_Quality_data_import_SOP_HUILU_61405.xlsx",
+      "stages": {
+        "IQC": 0,
+        "PQC": 0,
+        "AQL_supplier": 0,
+        "AQL_DKL": 0,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "PQC 在线检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ]
+      ],
+      "mapping": []
+    },
+    {
+      "supplier": "GROUP FU",
+      "community": "PHP",
+      "process": "PO",
+      "row": 3,
+      "provided": "Yes",
+      "api": "",
+      "code": "72809",
+      "file": "P2_Quality_data_import_SOP_GROUP_FU_72809.xlsx",
+      "stages": {
+        "IQC": 33615,
+        "PQC": 0,
+        "AQL_supplier": 55790,
+        "AQL_DKL": 0,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "",
+          ""
+        ],
+        [
+          "PQC 在线检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "",
+          ""
+        ]
+      ],
+      "mapping": [
+        [
+          "合格",
+          "验退"
+        ]
+      ]
+    },
+    {
+      "supplier": "Otis",
+      "community": "PHP",
+      "process": "CW",
+      "row": 4,
+      "provided": "Yes",
+      "api": "",
+      "code": "248995",
+      "file": "P2_Quality_data_import_SOP_OTIS_248995.xlsx",
+      "stages": {
+        "IQC": 4,
+        "PQC": 151,
+        "AQL_supplier": 8,
+        "AQL_DKL": 8,
+        "Machine_data": 37,
+        "Supplier_lab_test": 4
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "Digital 数字化（系统收集）",
+          "YES"
+        ],
+        [
+          "PQC 在线检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "Maunal 纸质版（手动收集）",
+          "YES"
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "Maunal 纸质版（手动收集）",
+          "YES"
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "Maunal 纸质版（手动收集）",
+          "YES"
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "Maunal 纸质版（手动收集）",
+          "YES"
+        ]
+      ],
+      "mapping": []
+    },
+    {
+      "supplier": "STG",
+      "community": "PHP",
+      "process": "PF",
+      "row": 5,
+      "provided": "Yes",
+      "api": "",
+      "code": "48136",
+      "file": "P2_Quality_data_import_SOP_STG_48136.xlsx",
+      "stages": {
+        "IQC": 56,
+        "PQC": 628,
+        "AQL_supplier": 740,
+        "AQL_DKL": 646,
+        "Machine_data": 56,
+        "Supplier_lab_test": 32
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "Maunal 纸质版（手动收集）",
+          ""
+        ],
+        [
+          "PQC 在线检验",
+          "Maunal 纸质版（手动收集）",
+          ""
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "Maunal 纸质版（手动收集）",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "Maunal 纸质版（手动收集）",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "Maunal 纸质版（手动收集）",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "Maunal 纸质版（手动收集）",
+          ""
+        ]
+      ],
+      "mapping": []
+    },
+    {
+      "supplier": "CMW",
+      "community": "BME",
+      "process": "Bikes FG",
+      "row": 6,
+      "provided": "Yes",
+      "api": "",
+      "code": "",
+      "file": "",
+      "stages": {},
+      "formats": [],
+      "mapping": []
+    },
+    {
+      "supplier": "FUSHIDA",
+      "community": "BME",
+      "process": "Bikes CPT",
+      "row": 7,
+      "provided": "Yes",
+      "api": "",
+      "code": "",
+      "file": "",
+      "stages": {},
+      "formats": [],
+      "mapping": []
+    },
+    {
+      "supplier": "Chisage HN",
+      "community": "TU",
+      "process": "KNIT",
+      "row": 8,
+      "provided": "Yes",
+      "api": "",
+      "code": "60986",
+      "file": "P2_Quality_data_import_SOP_CHISAGE_HN_60986.xlsx",
+      "stages": {
+        "IQC": 567,
+        "PQC": 657,
+        "AQL_supplier": 598,
+        "AQL_DKL": 58,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [],
+      "mapping": []
+    },
+    {
+      "supplier": "XINGXING",
+      "community": "TU",
+      "process": "WOVEN",
+      "row": 9,
+      "provided": "Yes",
+      "api": "",
+      "code": "70843",
+      "file": "P2_Quality_data_import_SOP_XINGXING_70843_Mapped.xlsx",
+      "stages": {
+        "IQC": 238,
+        "PQC": 7346,
+        "AQL_supplier": 5791,
+        "AQL_DKL": 2116,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "",
+          ""
+        ],
+        [
+          "PQC 在线检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "",
+          ""
+        ]
+      ],
+      "mapping": [
+        [
+          "合格, OK, PASS",
+          "FAIL"
+        ]
+      ]
+    },
+    {
+      "supplier": "ZHONGXING",
+      "community": "TU",
+      "process": "Gloves",
+      "row": 10,
+      "provided": "Yes",
+      "api": "NO",
+      "code": "",
+      "file": "",
+      "stages": {},
+      "formats": [],
+      "mapping": []
+    },
+    {
+      "supplier": "Jasan",
+      "community": "TU",
+      "process": "Socks",
+      "row": 11,
+      "provided": "Yes",
+      "api": "YES",
+      "code": "",
+      "file": "P2_Quality_data_import_SOP_JASAN.xlsx",
+      "stages": {
+        "IQC": 18204,
+        "PQC": 11934,
+        "AQL_supplier": 0,
+        "AQL_DKL": 0,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "",
+          ""
+        ],
+        [
+          "PQC 在线检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "",
+          ""
+        ]
+      ],
+      "mapping": []
+    },
+    {
+      "supplier": "Magene",
+      "community": "Electronic",
+      "process": "Electronic",
+      "row": 12,
+      "provided": "Yes",
+      "api": "",
+      "code": "49217",
+      "file": "P2_Quality_data_import_SOP_MAGENE_49217.xlsx",
+      "stages": {
+        "IQC": 2,
+        "PQC": 4,
+        "AQL_supplier": 3,
+        "AQL_DKL": 2,
+        "Machine_data": 4,
+        "Supplier_lab_test": 1
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "Digital 数字化（系统收集）",
+          "YES"
+        ],
+        [
+          "PQC 在线检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "",
+          ""
+        ]
+      ],
+      "mapping": []
+    },
+    {
+      "supplier": "Kolmar",
+      "community": "Food & Chemistry",
+      "process": "Chemistry",
+      "row": 13,
+      "provided": "Yes",
+      "api": "",
+      "code": "",
+      "file": "",
+      "stages": {},
+      "formats": [],
+      "mapping": []
+    },
+    {
+      "supplier": "Unitex",
+      "community": "CCS",
+      "process": "ACC",
+      "row": 14,
+      "provided": "Yes",
+      "api": "",
+      "code": "",
+      "file": "P2_Quality_data_import_SOP_UNITEX_JL.xlsx",
+      "stages": {
+        "IQC": 3690,
+        "PQC": 14410,
+        "AQL_supplier": 13963,
+        "AQL_DKL": 0,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "Digital 数字化（系统收集）",
+          "YES"
+        ],
+        [
+          "PQC 在线检验",
+          "Digital 数字化（系统收集）",
+          "NO"
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "Digital 数字化（系统收集）",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "Digital 数字化（系统收集）",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "Maunal 纸质版（手动收集）",
+          ""
+        ]
+      ],
+      "mapping": [
+        [
+          "OK",
+          "NG"
+        ]
+      ]
+    },
+    {
+      "supplier": "Scanna",
+      "community": "Taiwan",
+      "process": "PHP",
+      "row": 15,
+      "provided": "",
+      "api": "",
+      "code": "",
+      "file": "",
+      "stages": {},
+      "formats": [],
+      "mapping": []
+    },
+    {
+      "supplier": "SEMS",
+      "community": "FIC",
+      "process": "FIC",
+      "row": 16,
+      "provided": "Yes",
+      "api": "",
+      "code": "72784",
+      "file": "P2_Quality_data_import_SOP_SEMS_72784.xlsx",
+      "stages": {
+        "IQC": 20516,
+        "PQC": 0,
+        "AQL_supplier": 11723,
+        "AQL_DKL": 312,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "Digital 数字化（系统收集）",
+          "YES"
+        ],
+        [
+          "PQC 在线检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "",
+          ""
+        ]
+      ],
+      "mapping": []
+    },
+    {
+      "supplier": "South China",
+      "community": "SE",
+      "process": "Bag",
+      "row": 17,
+      "provided": "Yes",
+      "api": "",
+      "code": "76438",
+      "file": "P2_Quality_data_import_SOP_SOUTH_CHINA_76438.xlsx",
+      "stages": {
+        "IQC": 17085,
+        "PQC": 11430,
+        "AQL_supplier": 3414,
+        "AQL_DKL": 0,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "Digital 数字化（系统收集）",
+          "YES"
+        ],
+        [
+          "PQC 在线检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "",
+          ""
+        ]
+      ],
+      "mapping": []
+    },
+    {
+      "supplier": "Laoshan Mineral Water (259327)",
+      "community": "",
+      "process": "",
+      "row": 18,
+      "provided": "Yes",
+      "api": "",
+      "code": "259327",
+      "file": "P2_Quality_data_import_SOP_LAOSHAN_MINERAL_WATER_259327.xlsx",
+      "stages": {
+        "IQC": 121,
+        "PQC": 180,
+        "AQL_supplier": 54,
+        "AQL_DKL": 0,
+        "Machine_data": 0,
+        "Supplier_lab_test": 0
+      },
+      "formats": [
+        [
+          "IQC 来料检验",
+          "Digital 数字化（系统收集）",
+          "YES"
+        ],
+        [
+          "PQC 在线检验",
+          "Maunal 纸质版（手动收集）",
+          "NO"
+        ],
+        [
+          "AQL_supplier 供应商翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "AQL_DKL 迪卡侬翻箱检验",
+          "",
+          ""
+        ],
+        [
+          "Machine_data 机器检测数据",
+          "",
+          ""
+        ],
+        [
+          "Supplier_lab_test 供应商实验室数据",
+          "",
+          ""
+        ]
+      ],
+      "mapping": []
+    }
+  ],
+  "observations": 216317,
+  "support": {
+    "stock": 18432,
+    "lot": 180,
+    "sample": 16,
+    "scope": 151,
+    "orders": 7907
+  }
+}

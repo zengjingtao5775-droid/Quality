@@ -21982,16 +21982,19 @@ def render_unified_dashboard():
         import reporting_settings
         import reporting_ui
         import reporting_views
-        if getattr(reporting_views, "VIEWS_UI_VERSION", None) != "report-views-v3":
+        if getattr(reporting_views, "VIEWS_UI_VERSION", None) != "nea-p2-v1":
             importlib.reload(reporting_views)
-        if getattr(reporting_settings, "SETTINGS_UI_VERSION", None) != "report-lists-v2":
+        if getattr(reporting_settings, "SETTINGS_UI_VERSION", None) != "nea-p2-v1":
             importlib.reload(reporting_settings)
         # A warm Cloud worker can retain old Python modules while serving the new CSS.
-        if getattr(reporting_ui, "REPORTING_UI_VERSION", None) != "report-lists-v3":
+        if getattr(reporting_ui, "REPORTING_UI_VERSION", None) != "nea-p2-v1":
+            importlib.reload(reporting_ui.m)
+            importlib.reload(reporting_ui.analysis)
+            importlib.reload(reporting_ui.reporting_trace)
             importlib.reload(reporting_ui)
         render_unified_header(include_data_map=False)
         events = None
-        if st.query_params.get("demo") != "1":
+        if st.query_params.get("demo") != "1" and st.query_params.get("dataset") == "legacy":
             with st.spinner(t("正在加载质量 Reporting…", "Loading quality reporting…")):
                 events = load_bme_quality_events_cached(bme_source_fingerprint(ROOT), _BME_QUALITY_LOGIC_VERSION)
         reporting_ui.render(ROOT, events, t)

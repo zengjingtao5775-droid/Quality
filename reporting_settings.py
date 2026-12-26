@@ -11,7 +11,7 @@ import streamlit as st
 import reporting_metrics as m
 import reporting_views as views
 
-SETTINGS_UI_VERSION = "report-lists-v2"
+SETTINGS_UI_VERSION = "nea-p2-v1"
 
 STATUS = ["Active", "Draft", "Retired"]
 STATES = ["Open", "In progress", "Verifying", "Closed"]
@@ -31,11 +31,15 @@ def validate_action(row):
 
 def backup(t):
     st.write(
-        t("仅保存在本次会话中。导出备份后可在其他会话继续。", "Session only. Export a backup to resume later.")
+        t(
+            "仅保存在本次会话中。导出备份后可在其他会话继续。",
+            "Session only. Export a backup to resume later.",
+        )
     )
     demo = st.session_state.get("report_dataset", False)
     packet = {
         "demo": demo,
+        "p2": st.session_state.get("report_active") == "p2",
         "profiles": st.session_state.rp_profiles,
         "actions": st.session_state.get("rp_actions", {}),
     }
@@ -54,7 +58,9 @@ def backup(t):
                 if file.size > 2_000_000:
                     raise ValueError("2 MB")
                 payload = json.loads(file.getvalue())
-                if payload.get("demo", False) is not demo:
+                if payload.get("demo", False) is not demo or payload.get("p2", False) is not (
+                    st.session_state.get("report_active") == "p2"
+                ):
                     st.error(
                         t("请选择与当前数据模式相同的备份。", "Choose a backup from the current data mode.")
                     )
@@ -227,7 +233,9 @@ def actions(kind, entity, t):
             t("关闭条件", "Close condition"), current.get("Close condition", ""), max_chars=1000
         )
         if st.form_submit_button(t("保存行动", "Save action"), type="primary"):
-            item = dict(zip(ACTION_FIELDS, [owner.strip(), cause, action.strip(), str(due), status, condition]))
+            item = dict(
+                zip(ACTION_FIELDS, [owner.strip(), cause, action.strip(), str(due), status, condition])
+            )
             try:
                 validate_action(item)
             except ValueError:
@@ -323,7 +331,9 @@ def settings(c, profiles, selected, t):
 
         with weights_tab:
             a, b, d = st.columns(3)
-            v["high"] = a.number_input(t("供应商高风险分", "Supplier high risk"), 0.1, 100.0, float(v["high"]))
+            v["high"] = a.number_input(
+                t("供应商高风险分", "Supplier high risk"), 0.1, 100.0, float(v["high"])
+            )
             v["product_high"] = b.number_input(
                 t("产品高风险分", "Product high risk"), 0.1, 100.0, float(v["product_high"])
             )
@@ -335,7 +345,8 @@ def settings(c, profiles, selected, t):
                 t("置信度目标 %", "Confidence target %"), 0.0, 100.0, float(v["target"])
             )
             v["override"] = st.checkbox(
-                t("涉及安全或法规风险直接判为高风险", "Safety or legal issues trigger high risk"), v["override"]
+                t("涉及安全或法规风险直接判为高风险", "Safety or legal issues trigger high risk"),
+                v["override"],
             )
             for target, title in [
                 ("Supplier", t("供应商权重", "Supplier weights")),
@@ -397,7 +408,11 @@ def settings(c, profiles, selected, t):
                                 t("历史周数", "Weeks"), 2, 104, int(rule["weeks"]), key=prefix + "weeks"
                             )
                             rule["sigma"] = st.number_input(
-                                t("标准差倍数", "Sigma"), 0.0, 10.0, float(rule["sigma"]), key=prefix + "sigma"
+                                t("标准差倍数", "Sigma"),
+                                0.0,
+                                10.0,
+                                float(rule["sigma"]),
+                                key=prefix + "sigma",
                             )
                             rule["percentile"] = st.number_input(
                                 t("分位数", "Percentile"),

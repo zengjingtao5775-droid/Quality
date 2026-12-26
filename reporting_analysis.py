@@ -23,6 +23,8 @@ def paired_aql(d):
         & d.fail.notna()
         & d[keys].ne("").all(axis=1)
     ]
+    if "po_lines" in d:
+        d = d[~d.po.str.contains(" | ", regex=False)]
     pairs = d.groupby(keys + ["inspection"]).fail.agg(["min", "max"])
     same = pairs["min"].eq(pairs["max"])
     result = (
@@ -77,9 +79,15 @@ def linked_rows(f, item):
     match = pd.Series(False, index=f.index)
     for key in ("po", "workorder", "batch"):
         if item[key]:
-            match |= (
-                same & f[key].eq(item[key]) & (f.model.eq(item.model) | f.model.eq("") | (item.model == ""))
-            )
+            exact = f[key].eq(item[key])
+            if key == "po" and "po_lines" in f:
+                # Multi-order reports stay at report grain. Match complete PO tokens only.
+                tokens = set(item.po.split(" | ")) - {""}
+                candidates = f.loc[same, "po"]
+                exact.loc[same] = candidates.map(
+                    lambda v, orders=tokens: bool(orders.intersection(v.split(" | ")))
+                )
+            match |= same & exact & (f.model.eq(item.model) | f.model.eq("") | (item.model == ""))
     if item.component_po:
         shared = same | (f.material.eq(item.material) & f.material.ne("") & f.fg.eq(item.fg) & f.fg.ne(""))
         match |= shared & f.component_po.eq(item.component_po)

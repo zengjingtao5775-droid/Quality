@@ -43,7 +43,7 @@ METRICS = {
 }
 MODES = ("Absolute", "Baseline + σ", "Community percentile", "Weekly change", "Severity")
 FIELDS = sorted(set(TEXT_FIELDS + NUM_FIELDS + ["date", "returns", "lot_qty", "row"]))
-SCOPE = ("community", "nature", "supplier", "family", "process", "model", "source", "role", "cc", "dpp")
+SCOPE = ("fg", "community", "nature", "supplier", "family", "process", "model", "source", "role", "cc", "dpp")
 KEYS = {"Supplier": ["community", "nature", "supplier"], "Product": ["community", "product"]}
 
 
@@ -56,7 +56,11 @@ def defaults():
         "start": "2000-01-01",
         "end": "2099-12-31",
         "scope": {},
-        "weights": {"Supplier": [30, 25, 30, 15], "Product": [25, 25, 35, 15], "Confidence": [40, 30, 20, 10]},
+        "weights": {
+            "Supplier": [30, 25, 30, 15],
+            "Product": [25, 25, 35, 15],
+            "Confidence": [40, 30, 20, 10],
+        },
         "high": 70.0,
         "product_high": 70.0,
         "count": 2,
@@ -173,8 +177,8 @@ def machine_keys(f):
     return keys
 
 
-def prepare(f, today):
-    f = f.copy()
+def prepare(f, today, *, copy=True):
+    f = f.copy(deep=copy)
     future = f.date.dt.normalize().gt(pd.Timestamp(today))
     if "unit_cost" in f:
         matched = f.source.isin(["Customer", "Component"]) & f.unit_cost.ge(0) & f.nc.ge(0) & f.nqc.isna()
@@ -184,7 +188,7 @@ def prepare(f, today):
     f.loc[future, "date"] = pd.NaT
     f["week"] = f.date.dt.to_period("W-SUN").dt.start_time
     f["days"] = (pd.Timestamp(today) - f.date.dt.normalize()).dt.days
-    f["trace_ok"] = f.supplier.ne("") & f[TRACE].ne("").any(axis=1) & f["product"].ne("")
+    f["trace_ok"] = (f.supplier.ne("") & f[TRACE].ne("").any(axis=1) & f["product"].ne("")).astype(bool)
     src = f.source
     result = f.result.str.upper()
     passed = result.isin(["OK", "PASS", "合格", "YES"])
@@ -208,7 +212,9 @@ def prepare(f, today):
         if base.std() <= 0:
             continue
         avg = group.measured.ewm(alpha=0.2, adjust=False).mean().iloc[20:]
-        f.loc[avg.index, "drift"] = (abs(avg - base.mean()) > 3 * base.std() * (0.2 / 1.8) ** 0.5).astype(float)
+        f.loc[avg.index, "drift"] = (abs(avg - base.mean()) > 3 * base.std() * (0.2 / 1.8) ** 0.5).astype(
+            float
+        )
     f["event"] = (
         failed
         | f.nc.gt(0)
@@ -227,7 +233,8 @@ def quality_fields(f, c):
     missing = []
     counts = pd.Series(0, index=f.index, dtype=int)
     total = f.source.map({s: len(set(v.split())) for s, v in c["required"].items()})
-    for src, data in f.groupby("source"):
+    columns = sorted(set(" ".join(c["required"].values()).split()) | {"source"})
+    for src, data in f[columns].groupby("source"):
         for col in sorted(set(c["required"][src].split())):
             s = data[col]
             mask = s.isna() | s.eq("")
@@ -300,7 +307,7 @@ def metabase(f):
     for label in ("Factory", "Decathlon"):
         flag(label + " fail", aql & f.inspection.eq(label), f.fail)
     iqc = f.source.eq("IQC") & f.role.eq("Customer signal")
-    pair("IQC %", iqc, f.defects, f.inspected)
+    pair("IQC %", iqc & f.get("iqc_comparable", True), f.defects, f.inspected)
     z["IQC exceptions"] = f.event.astype(float).where(iqc & f.note.str.startswith("Exception log"))
     flag("Machine NG %", f.source.eq("Machine"), f.fail)
     flag("Out of spec %", f.source.eq("Machine"), f.outside)
@@ -326,6 +333,8 @@ def kpis(f):
         return pd.Series(dtype=float)
     x = aggregate(metabase(f), np.zeros(len(f))).iloc[0].copy()
     x["AQL pass %"] = 100 - x["AQL fail %"]
+    if "iqc_comparable" in f:
+        x["IQC pass %"] = 100 * (1 - f.loc[f.source.eq("IQC"), "fail"].mean())
     x["Stability %"] = 100 - x["Out of spec %"]
     x["PPM"] = component_ppm(f)[0]
     return x
@@ -377,7 +386,46 @@ def thresholds(c, values, f, by, z):
 
 def rank(f, c, kind):
     by = KEYS[kind]
-    f = f[f[by].ne("").all(axis=1)]
+    # Avoid copying all trace columns for every ranking.
+    keep = list(
+        dict.fromkeys(
+            by
+            + [
+                "source",
+                "note",
+                "inspection",
+                "supplier",
+                "role",
+                "nature",
+                "week",
+                "missing",
+                "required_count",
+                "trace_ok",
+                "fresh",
+                "alarm",
+                "short",
+                "defect_family",
+                "fail",
+                "inspected",
+                "defects",
+                "rework",
+                "event",
+                "outside",
+                "drift",
+                "nc",
+                "returns",
+                "nqc",
+                "safety",
+                "legal",
+                "shortage",
+                "iqc_comparable",
+            ]
+        )
+    )
+    valid = f[by].ne("").all(axis=1)
+    f = f[[k for k in keep if k in f]]
+    if not valid.all():
+        f = f[valid]
     g = f.groupby(by, sort=False)
     z = metabase(f)
     values = aggregate(z, [f[k] for k in by])
@@ -427,7 +475,8 @@ def rank(f, c, kind):
 
 
 def analyze(f, c):
-    f = f.copy()
+    # Derived columns only. Input columns are never mutated.
+    f = f.copy(deep=False)
     f["missing"], f["required_count"], gaps = quality_fields(f, c)
     f["fresh"] = f.days.between(0, c["sla"])
     f["all"] = 1
