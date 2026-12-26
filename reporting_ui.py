@@ -13,13 +13,12 @@ import streamlit as st
 import reporting_analysis as analysis
 import reporting_list as listing
 import reporting_metrics as m
-import reporting_p2 as p2
 import reporting_trace
 import reporting_views as views
 from reporting_sources import SOURCES, build_evidence, inputs
 from reporting_views import csv_export
 
-REPORTING_UI_VERSION = "nea-p2-v1"
+REPORTING_UI_VERSION = "report-lists-v3"
 BLUE, GREEN, RED = "#2855c5", "#087c70", "#c44435"
 COLORS = [BLUE, "#128478", "#e09b37", "#8366bf"]
 FILTERS = ("dpp", "community", "cc", "model", "supplier", "nature", "family", "process", "source", "role")
@@ -31,7 +30,6 @@ PAGES = {
     "rules": ("规则设置", "Rule settings"),
 }
 CATEGORIES = {
-    "iqc": ["IQC"],
     "factory": ["PQC", "End QC", "Rework"],
     "aql": ["AQL"],
     "customer": ["Component", "Customer"],
@@ -94,22 +92,17 @@ def filters(f, t, page, tools=None):
         t("来源角色", "Source role"),
     ]
 
-    fields_order = FILTERS
-    if "iqc_comparable" in f:
-        fields_order = ("fg", *FILTERS[1:], "dpp")
-        labels = [t("报送工厂", "Reporting site"), *labels[1:], t("工厂编号", "Site code")]
-
     def reset():
-        for field in fields_order:
+        for field in FILTERS:
             st.session_state.pop("rp_filter_" + field, None)
         st.session_state.pop("rp_entity", None)
 
     def choose(field, view):
         key = "rp_filter_" + field
-        options = sorted(set(view[field].unique()) - {""})
+        options = sorted(set(view[field]) - {""})
         st.session_state[key] = [v for v in st.session_state.get(key, []) if v in options]
         return st.multiselect(
-            labels[fields_order.index(field)],
+            labels[FILTERS.index(field)],
             options,
             key=key,
             disabled=not options,
@@ -117,7 +110,7 @@ def filters(f, t, page, tools=None):
         )
 
     selected = {}
-    current = [str(v) for k in fields_order for v in st.session_state.get("rp_filter_" + k, [])]
+    current = [str(v) for k in FILTERS for v in st.session_state.get("rp_filter_" + k, [])]
 
     def render_fields(fields, view):
         for col, field in zip(st.columns(len(fields), gap="small"), fields):
@@ -140,27 +133,24 @@ def filters(f, t, page, tools=None):
         with panel:
             view = f
             for i in (0, 2, 4):
-                view = render_fields(fields_order[i : i + 2], view)
+                view = render_fields(FILTERS[i : i + 2], view)
             st.button(
-                t("清除筛选", "Clear filters"),
-                on_click=reset,
-                key="rp_clear_inline",
-                use_container_width=True,
+                t("清除筛选", "Clear filters"), on_click=reset, key="rp_clear_inline", use_container_width=True
             )
     elif page == "overview":
         with st.container(key="rp_filters"):
-            view = render_fields(fields_order[:6], f)
+            view = render_fields(FILTERS[:6], f)
     else:
         with st.container(key="rp_folded_filters"):
             label = t("筛选", "Filters") + ("　·　" + " / ".join(current) if current else "")
             with st.expander(label):
-                view = render_fields(fields_order[:6], f)
+                view = render_fields(FILTERS[:6], f)
     with st.sidebar:
         with st.expander(
             t("更多筛选", "More filters"),
-            expanded=any(st.session_state.get("rp_filter_" + k) for k in fields_order[6:]),
+            expanded=any(st.session_state.get("rp_filter_" + k) for k in FILTERS[6:]),
         ):
-            for field in fields_order[6:]:
+            for field in FILTERS[6:]:
                 selected[field] = choose(field, view)
                 if selected[field]:
                     view = view[view[field].isin(selected[field])]
@@ -202,7 +192,7 @@ def primary_measure(f, category):
             & source.defects.ge(0)
             & ~source.note.str.contains("First-piece")
         ]
-    if category in ("iqc", "aql"):
+    if category == "aql":
         source = source[source.fail.notna()]
     return source
 
@@ -256,60 +246,39 @@ def overview(f, a, ranks, c, t):
                 ),
                 "ok" if k["AQL fail %"] < c["rules"]["AQL fail %"]["threshold"] else "",
             )
-        if "iqc_comparable" in f:
-            with cols[2]:
-                valid = f.loc[f.source.eq("IQC"), "fail"].count()
-                card(
-                    "iqc",
-                    t("来料检验通过率", "IQC pass rate"),
-                    fmt(k["IQC pass %"]),
-                    t(f"{valid:,} 条有效判定", f"{valid:,} decisions"),
-                    trend("iqc", "IQC pass %"),
-                    help_for("iqc", t("来料通过记录数 ÷ 有效判定数。", "Passes / valid incoming decisions.")),
-                )
-            with cols[3]:
-                card(
-                    "machine",
-                    t("设备检验通过率", "Machine pass rate"),
-                    fmt(100 - k["Machine NG %"]),
-                    t("实验室通过率 ", "Lab pass ") + fmt(100 - k["Lab fail %"]),
-                    t("按有效判定统计", "Valid decisions only"),
-                    help_for("machine", t("通过记录数 ÷ 有效判定数。", "Passes / valid decisions.")),
-                )
-        else:
-            with cols[2]:
-                ppm = k["PPM"]
-                card(
+        with cols[2]:
+            ppm = k["PPM"]
+            card(
+                "customer",
+                t("客户与零部件", "Customer & component"),
+                fmt(ppm, " PPM", 0) if pd.notna(ppm) else fmt(k["NC qty"], " NC", 0),
+                "NQC  " + fmt(k["NQC"], "", 2),
+                t("PO 覆盖不足 · 显示 NC 数量", "Missing PO coverage · NC quantity")
+                if pd.isna(ppm) and pd.notna(k["NC qty"])
+                else t("退货数 ", "Returns ") + fmt(k["Returns"], "", 0),
+                help_for(
                     "customer",
-                    t("客户与零部件", "Customer & component"),
-                    fmt(ppm, " PPM", 0) if pd.notna(ppm) else fmt(k["NC qty"], " NC", 0),
-                    "NQC  " + fmt(k["NQC"], "", 2),
-                    t("PO 覆盖不足 · 显示 NC 数量", "Missing PO coverage · NC quantity")
-                    if pd.isna(ppm) and pd.notna(k["NC qty"])
-                    else t("退货数 ", "Returns ") + fmt(k["Returns"], "", 0),
-                    help_for(
-                        "customer",
-                        t(
-                            "PPM = 零部件 NC 数量 ÷ 匹配订单数量 × 100 万。NQC 使用源金额，演示按 NC 数量 × 单价计算。退货快照不计入 NC。",
-                            "PPM = component NC / matched PO quantity × 1M. NQC from source. Undated returns excluded from NC.",
-                        ),
+                    t(
+                        "PPM = 零部件 NC 数量 ÷ 匹配订单数量 × 100 万。NQC 使用源金额，演示按 NC 数量 × 单价计算。退货快照不计入 NC。",
+                        "PPM = component NC / matched PO quantity × 1M. NQC from source. Undated returns excluded from NC.",
                     ),
-                )
-            with cols[3]:
-                card(
+                ),
+            )
+        with cols[3]:
+            card(
+                "machine",
+                t("设备规格符合率", "Machine stability"),
+                fmt(k["Stability %"]),
+                "NG  " + fmt(k["Machine NG %"]) + "  ·  " + t("漂移 ", "Drift ") + fmt(k["Drift %"]),
+                t("实验室未通过率 ", "Lab fail ") + fmt(k["Lab fail %"]),
+                help_for(
                     "machine",
-                    t("设备规格符合率", "Machine stability"),
-                    fmt(k["Stability %"]),
-                    "NG  " + fmt(k["Machine NG %"]) + "  ·  " + t("漂移 ", "Drift ") + fmt(k["Drift %"]),
-                    t("实验室未通过率 ", "Lab fail ") + fmt(k["Lab fail %"]),
-                    help_for(
-                        "machine",
-                        t(
-                            "规格内实测数 ÷ 有效规格实测数。NG ÷ 有判定记录数。EWMA 独立计算。",
-                            "Within spec / valid measurements with limits. NG / valid decisions. EWMA evaluated separately.",
-                        ),
+                    t(
+                        "规格内实测数 ÷ 有效规格实测数。NG ÷ 有判定记录数。EWMA 独立计算。",
+                        "Within spec / valid measurements with limits. NG / valid decisions. EWMA evaluated separately.",
                     ),
-                )
+                ),
+            )
         cols = st.columns(4)
         for i, kind in enumerate(m.KEYS):
             r = ranks[kind][0]
@@ -447,13 +416,7 @@ def pareto(d, t, key):
         hovertemplate="%{y:.1%}<extra></extra>",
     )
     fig.update_layout(
-        yaxis2={
-            "overlaying": "y",
-            "side": "right",
-            "range": [0, 1.05],
-            "tickformat": ".0%",
-            "showgrid": False,
-        },
+        yaxis2={"overlaying": "y", "side": "right", "range": [0, 1.05], "tickformat": ".0%", "showgrid": False},
         showlegend=False,
     )
     fig.update_xaxes(tickvals=list(range(len(top))), ticktext=names, tickangle=-25)
@@ -461,22 +424,6 @@ def pareto(d, t, key):
 
 
 def weekly(d, t, key, c):
-    if "iqc_comparable" in d and d.source.eq("IQC").all():
-        rate = (100 * (1 - d.groupby("week").fail.mean())).dropna()
-        if not rate.empty:
-            fig = go.Figure(
-                go.Scatter(
-                    x=rate.index,
-                    y=rate,
-                    mode="lines+markers",
-                    line={"color": BLUE},
-                    hovertemplate="%{x|%Y-%m-%d} · %{y:.2f}%<extra></extra>",
-                )
-            )
-            fig.update_yaxes(ticksuffix="%")
-            st.markdown(t("**每周来料通过率**", "**Weekly IQC pass rate**"))
-            chart(fig, 240, key=key)
-            return
     z = m.metabase(d)
     if d.week.notna().any():
         series = m.aggregate(z, [d.week]).sort_index()
@@ -503,16 +450,12 @@ def weekly(d, t, key, c):
 
 
 def details(page, f, a, gaps, c, t, ranks):
-    d = f if page in ("period", "confidence") else f[f.source.isin(CATEGORIES[page])]
+    d = f[f.source.isin(CATEGORIES[page])]
     if page == "confidence":
         confidence_view(f, a, gaps, c, t)
     elif page == "period":
         views.records(
-            m.period_table(f),
-            t,
-            "periods",
-            t("数据覆盖期", "Data periods"),
-            ["source", "Start", "End", "Rows"],
+            m.period_table(f), t, "periods", t("数据覆盖期", "Data periods"), ["source", "Start", "End", "Rows"]
         )
         if f.flag.ne("").any():
             views.records(
@@ -526,7 +469,6 @@ def details(page, f, a, gaps, c, t, ranks):
         st.info(t("此范围没有该来源的记录。", "No such records in this selection."))
     else:
         fields = {
-            "iqc": ["IQC pass %"],
             "factory": ["Defect %", "Rework %"],
             "aql": ["AQL pass %", "AQL defect %", "Gap pp"],
             "customer": ["PPM", "NC qty", "Returns", "NQC"],
@@ -560,7 +502,6 @@ def details(page, f, a, gaps, c, t, ranks):
                 "Stability %": t("符合率 %", "In spec %"),
                 "Drift %": t("漂移 %", "Drift %"),
                 "Lab fail %": t("实验室 NG %", "Lab fail %"),
-                "IQC pass %": t("来料通过率 %", "IQC pass %"),
                 "AQL pass %": t("通过率 %", "AQL pass %"),
                 "AQL defect %": t("疵点率 %", "AQL defect %"),
                 "Gap pp": t("差距 pp", "Gap pp"),
@@ -574,11 +515,6 @@ def details(page, f, a, gaps, c, t, ranks):
             [t("异常分析", "Exceptions"), t("趋势与疵点", "Trends & defects"), t("原始记录", "Records")]
         )
         with inspect:
-            if page == "iqc":
-                sites = d.groupby("fg").fail.agg(["count", "sum", "mean"]).reset_index()
-                sites["mean"] = (100 - sites["mean"] * 100).round(2)
-                sites.columns = ["fg", "Decisions", t("未通过", "Failed"), "Pass %"]
-                views.records(sites, t, "iqc_sites", t("按收货工厂", "By receiving site"), list(sites))
             if page == "aql":
                 pairs = analysis.paired_aql(d)
                 if pairs.empty:
@@ -698,7 +634,7 @@ def details(page, f, a, gaps, c, t, ranks):
             with left:
                 weekly(d, t, "rp_metric_trend", c)
                 metric = st.session_state.get("rp_metric_trend_metric")
-                if page != "iqc" and metric and c["rules"][metric]["mode"] == "Absolute":
+                if metric and c["rules"][metric]["mode"] == "Absolute":
                     st.caption(
                         t("当前异常阈值", "Current alert threshold")
                         + f"　{metric} {c['rules'][metric]['operator']} {c['rules'][metric]['threshold']:g}"
@@ -810,11 +746,9 @@ def ranking(kind, f, ranks, c, t, tools, meta):
             typ.segmented_control(
                 t("产品类型", "Item type"),
                 options,
-                format_func=lambda v: {
-                    "all": t("全部", "All"),
-                    "FG": t("成品", "FG"),
-                    "CPT": t("物料", "CPT"),
-                }[v],
+                format_func=lambda v: {"all": t("全部", "All"), "FG": t("成品", "FG"), "CPT": t("物料", "CPT")}[
+                    v
+                ],
                 default=None,
                 key="rp_product_type",
                 width="stretch",
@@ -1059,9 +993,7 @@ def evidence(f, ranks, c, t, tools, meta):
             [t("风险来源", "Risk sources"), t("数据置信度", "Confidence"), t("数据范围", "Scope")]
         )
         with scores:
-            st.html(
-                views.score_html(row, kind, basis.loc[entity], limits.loc[entity], hits.loc[entity], c, t)
-            )
+            st.html(views.score_html(row, kind, basis.loc[entity], limits.loc[entity], hits.loc[entity], c, t))
         with confidence:
             _, _, gaps = m.quality_fields(d, c)
             confidence_view(d, row, gaps, c, t)
@@ -1074,10 +1006,7 @@ def evidence(f, ranks, c, t, tools, meta):
                         (t("数据范围", "Scope"), meta),
                         (t("可达最高分", "Score ceiling"), fmt(cap.loc[entity], "", 1)),
                         (t("异常指标", "Alerts"), int(hits.loc[entity].sum())),
-                        (
-                            t("低置信度", "Low confidence"),
-                            t("是", "Yes") if row.Validation else t("否", "No"),
-                        ),
+                        (t("低置信度", "Low confidence"), t("是", "Yes") if row.Validation else t("否", "No")),
                         (t("时效要求", "Freshness SLA"), t(f"{c['sla']} 天", f"{c['sla']} days")),
                         (t("置信度目标", "Confidence target"), f"{c['target']:g}%"),
                     ]
@@ -1114,7 +1043,7 @@ def raw_table(d, c, t, row=None, supplier_scores=None):
     if d.empty:
         st.info(t("没有匹配的证据。", "No matching evidence."))
         return
-    data = d.copy(deep=False)
+    data = d.copy()
     data["Rule ID"] = c["id"]
     data["Version"] = c["version"]
     data["Required"] = data.source.map(c["required"])
@@ -1175,9 +1104,6 @@ def raw_table(d, c, t, row=None, supplier_scores=None):
     data["Defect %"] = m.ratio(data.defects, data.inspected).where(
         data.source.isin(["PQC", "End QC", "AQL", "IQC"]) & ~data.note.str.startswith("Exception log")
     )
-    if "iqc_comparable" in data:
-        data["Defect %"] = data["Defect %"].mask(data.source.eq("IQC"))
-        cols += [k for k in p2.EXTRA if k in data and k not in cols]
     data["Pass"] = 1 - data.fail
     cols += ["defect_family", "Pass", "outside", "drift"]
     if "category_candidate" in data:
@@ -1195,13 +1121,7 @@ def raw_table(d, c, t, row=None, supplier_scores=None):
     ]
     cols += [k for k in m.FIELDS + ["trace_ok", "fresh", "timestamp"] if k in data and k not in cols]
     data["KPI"] = analysis.diagnostic_value(data)
-    if "iqc_comparable" in data:
-        # Preserve determinations such as DERO even when there is no binary result.
-        data["result"] = data.result.mask(data.result.eq(""), data.decision)
-    trace = data.batch
-    for key in reversed(m.TRACE):
-        trace = data[key].mask(data[key].eq(""), trace)
-    data["Traceability key"] = trace
+    data["Traceability key"] = data[m.TRACE + ["batch"]].replace("", pd.NA).bfill(axis=1).iloc[:, 0].fillna("")
     cols += ["Traceability key"]
     cols += ["KPI"] + [x for x in ("machine", "unit_cost") if x in data]
     order = ["file", "nature", "fg", "material"] + (["Score"] if "Score" in data else []) + ["row"]
@@ -1228,19 +1148,15 @@ def demo_rows(today):
     return m.prepare(reporting_demo.observations(today), today)
 
 
-def activate_mode(demo, today, is_p2=False):
+def activate_mode(demo, today):
     state = st.session_state
-    mode = "p2" if is_p2 else demo
-    prior = state.get("report_active", state.get("report_dataset", False))
-    if prior != mode:
-        state["report_store_" + str(prior)] = {
-            k: state[k] for k in ("rp_actions", "rp_profiles") if k in state
-        }
+    prior = state.get("report_dataset", False)
+    if prior != demo:
+        state["report_store_" + str(prior)] = {k: state[k] for k in ("rp_actions", "rp_profiles") if k in state}
         for key in list(state):
             if key.startswith(("rp_", "rpd_", "act_", "rweights_", "rrules_", "rconf_", "rrequired_")):
                 del state[key]
-        state.update(state.get("report_store_" + str(mode), {}))
-    state["report_active"] = mode
+        state.update(state.get("report_store_" + str(demo), {}))
     state["report_dataset"] = demo
     if demo and "rp_actions" not in state:
         import reporting_demo
@@ -1249,10 +1165,7 @@ def activate_mode(demo, today, is_p2=False):
 
 
 def switch_mode():
-    chosen = st.session_state.report_source
-    st.query_params["dataset"] = chosen
-    st.query_params["report"] = "overview"
-    if chosen == "demo":
+    if st.session_state.report_demo_switch:
         st.query_params["demo"] = "1"
     elif "demo" in st.query_params:
         del st.query_params["demo"]
@@ -1263,13 +1176,8 @@ def render(root, events, t):
     st.html("<style>" + (Path(root) / "reporting.css").read_text() + "</style>")
     with st.spinner(t("正在核对检验、订单和客户记录…", "Matching inspections, orders and customer records…")):
         demo = st.query_params.get("demo") == "1"
-        is_p2 = not demo and st.query_params.get("dataset") != "legacy"
-        activate_mode(demo, today, is_p2)
-        if is_p2:
-            signature = p2.version()
-            all_data = p2.prepared(signature, today)
-        else:
-            all_data = demo_rows(today) if demo else load(root, inputs(root), today, events)
+        activate_mode(demo, today)
+        all_data = demo_rows(today) if demo else load(root, inputs(root), today, events)
     locale = t("zh", "en")
     if st.session_state.get("rp_locale", locale) != locale:
         for key in (
@@ -1297,16 +1205,15 @@ def render(root, events, t):
         with st.container(key="rp_nav"):
             nav = st.columns([1, 1.1, 1, 1.2, 1, 1], gap="small", vertical_alignment="center")
             with nav[-1]:
-                choices = {"p2": "NEA P2", "legacy": "ZX · BME", "demo": t("演示数据", "Demo")}
-                selected_source = "demo" if demo else ("p2" if is_p2 else "legacy")
-                st.selectbox(
-                    t("数据源", "Dataset"),
-                    list(choices),
-                    index=list(choices).index(selected_source),
-                    key="report_source",
-                    format_func=choices.get,
+                st.toggle(
+                    t("演示数据", "Demo data"),
+                    value=demo,
+                    key="report_demo_switch",
                     on_change=switch_mode,
-                    label_visibility="collapsed",
+                    help=t(
+                        "切换后筛选会重置。演示与文件快照的规则和行动分开保存。",
+                        "Switching clears filters. Rules and actions are separate for each dataset.",
+                    ),
                 )
             for col, (name, labels) in zip(nav, PAGES.items()):
                 active = page == name or (name == "overview" and page in CATEGORIES)
@@ -1323,8 +1230,6 @@ def render(root, events, t):
         profiles = st.session_state.setdefault("rp_profiles", [m.defaults()])
         c = m.active_profile(profiles, selected, today)
         badge = (t("演示", "Demo") if demo else t("文件快照", "Snapshot")) + f" · {c['id']} v{c['version']}"
-        if is_p2:
-            badge = f"NEA P2 · {c['id']} v{c['version']}"
         if page == "rules":
             from reporting_settings import settings
 
@@ -1335,12 +1240,8 @@ def render(root, events, t):
                 listing.list_title(tools[0], t, page.title(), 0, 0)
             st.info(t("该组合没有数据，请调整筛选。", "No matching records. Adjust your filters."))
             return
-        if is_p2 and view is all_data and c == m.defaults():
-            f, a, gaps, ranks = p2.overview_stats(signature, today)
-        else:
-            f, a, gaps, ranks = m.analyze(view, c)
+        f, a, gaps, ranks = m.analyze(view, c)
         subtitles = {
-            "iqc": t("来料检验", "Incoming inspections"),
             "factory": t("生产质量", "Factory quality"),
             "aql": t("验货来源对比", "AQL comparison"),
             "customer": t("客户与零部件", "Customer & component"),
@@ -1368,8 +1269,6 @@ def render(root, events, t):
             header(title, info, period)
         if page == "overview":
             overview(f, a, ranks, c, t)
-            if is_p2:
-                p2.catalog(all_data, t, today)
         elif page == "evidence":
             evidence(f, ranks, c, t, tools, " · ".join([info, period, badge]))
         else:

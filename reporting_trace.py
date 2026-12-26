@@ -116,8 +116,7 @@ def record_facts(r, t):
             (t("来源", "Source"), r.source),
             (t("角色", "Role"), r.role),
             (t("检验方", "Inspector"), r.inspection),
-            (t("原始结论", "Result"), r.get("decision", "") or r.result),
-            (t("原表行号", "Source rows"), r.get("source_rows", "")),
+            (t("原始结论", "Result"), r.result),
             (t("原始疵点", "Defect"), r.defect if r.defect != "None" else ""),
             (t("源文件", "File"), r.file),
             (t("工作表", "Sheet"), r.sheet),
@@ -154,7 +153,7 @@ def record_html(r, selected, demo, t):
         f'<details class="rp-observation{" origin" if selected else ""}"><summary>'
         f"<span>{source}</span><span>{short_date(r.date)}</span><span>{defect}</span>"
         f'<span class="{"flagged" if r.event else ""}">{state}</span>'
-        f'<span>{escape(r.result or r.get("decision", "") or "—")}</span><i aria-hidden="true"></i></summary>{record_facts(r, t)}</details>'
+        f'<span>{escape(r.result or "—")}</span><i aria-hidden="true"></i></summary>{record_facts(r, t)}</details>'
     )
 
 
@@ -250,8 +249,7 @@ def render(f, d, entity, t, csv_export):
         totals.html(
             f'<div class="rp-link-title">{title}<span class="{"flagged" if alerts else ""}">{label}</span></div>'
         )
-        extra = [k for k in ("decision", "source_rows", "po_lines", "date_text") if k in related]
-        out = related[EXPORT_FIELDS + extra]
+        out = related[EXPORT_FIELDS]
         if demo:
             out = out.assign(Dataset="DEMO")
         export.download_button(

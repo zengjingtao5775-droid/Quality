@@ -240,3 +240,26 @@ section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding:1
 .quality-insight-compact[open] > summary .quality-ai-open {display:inline;}
 .quality-insight-compact > summary:focus-visible {outline:2px solid #2855c5;outline-offset:4px;border-radius:3px;}
 .quality-ai-expanded {border-top:1px solid #dce3f2;margin-top:10px;padding-top:10px;}
+
+/* Source rows and inspection details inside the existing quality dashboard. */
+.nd-table {color:#182f55;background:white;border:1px solid #e0e7f2;border-radius:10px;overflow:hidden}
+.nd-grid {display:grid;grid-template-columns:1.05fr 1fr 1.4fr 1fr;align-items:center;gap:12px;min-height:44px;padding:9px 16px;font-size:15px;line-height:1.45}
+.nd-head {background:#f5f8fc;font-weight:600;color:#415574}
+.nd-cell {text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.nd-table details,.nd-table .nd-grid+.nd-grid {border-top:1px solid #e9eef6}
+.nd-table summary {list-style:none;cursor:pointer;position:relative;padding-right:34px}
+.nd-table summary::-webkit-details-marker {display:none}
+.nd-table summary::after {content:"›";position:absolute;right:15px;color:#5071a8;font-size:18px}
+.nd-table details[open] summary::after {transform:rotate(90deg)}
+.nd-table details[open] summary,.nd-table summary:hover {background:#f0f5ff}
+.nd-cell.bad {color:#b7382f;font-weight:650}
+.nd-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));padding:16px;gap:12px}
+.nd-facts b,.nd-facts span {font-size:14px;line-height:1.5;display:block;overflow-wrap:anywhere}
+.nd-facts span {color:#536885}
+@media(max-width:660px){.nd-grid{grid-template-columns:1fr 1fr;gap:5px 12px;font-size:14px;padding:10px}.nd-grid.nd-head{display:none}}
+.kpi-grid.nea-cards {grid-template-columns:repeat(3,minmax(0,1fr))}
+.kpi-grid.nea-count-1 {grid-template-columns:minmax(0,380px)}
+.kpi-grid.nea-count-2 {grid-template-columns:repeat(2,minmax(0,1fr))}
+.kpi-grid.nea-count-4 {grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:950px){.kpi-grid.nea-cards:not(.nea-count-1){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:510px){.kpi-grid.nea-cards:not(.nea-count-1){grid-template-columns:1fr}}

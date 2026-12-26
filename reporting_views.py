@@ -1,7 +1,6 @@
 """Bilingual, compact read-only Reporting views. Values and alerts come from the scoring engine."""
 
 from html import escape
-from io import BytesIO
 from math import ceil
 from numbers import Real
 
@@ -12,7 +11,7 @@ import streamlit as st
 import reporting_metrics as m
 from reporting_trace import SOURCES_ZH, defect_label, fields_html
 
-VIEWS_UI_VERSION = "nea-p2-v1"
+VIEWS_UI_VERSION = "report-views-v3"
 GROUPS_ZH = {"Factory": "生产", "AQL": "AQL", "Customer": "客户", "Machine/Lab": "设备与实验室"}
 METRICS_ZH = {
     "Defect %": "疵点率",
@@ -40,31 +39,6 @@ MODES_ZH = {
     "Severity": "严重性",
 }
 LABELS = {
-    "source_rows": "原表行号",
-    "date_text": "原始日期",
-    "inspected_batches": "检验批数",
-    "failed_batches": "不合格批数",
-    "vendor_model": "供应商型号",
-    "station": "工位",
-    "item": "品名",
-    "color": "颜色",
-    "defect_code": "疵点代码",
-    "standard": "标准",
-    "stage": "阶段",
-    "lab": "实验室",
-    "po_lines": "订单行数",
-    "planned": "计划抽样量",
-    "critical": "致命",
-    "major": "严重",
-    "minor": "轻微",
-    "recheck": "复检",
-    "order_text": "原始订单",
-    "source_row": "源行号",
-    "code": "供应商编号",
-    "api": "API",
-    "provided": "已提供",
-    "mapping": "结果映射",
-    "formats": "收集方式",
     "source": "来源",
     "supplier": "供应商",
     "model": "型号",
@@ -283,19 +257,13 @@ def display(k, v, t, demo=False):
 
 def csv_export(data):
     # Keep the original field names and protect spreadsheet readers from formula-prefixed source text.
-    # Stream chunks to one UTF-8 file, so exporting an entire inspection log
-    # doesn't duplicate every column and then allocate a second full CSV.
-    buf = BytesIO()
-    buf.write(b"\xef\xbb\xbf")
-    for start in range(0, max(len(data), 1), 8192):
-        out = data.iloc[start : start + 8192].copy()
-        for col in out.select_dtypes(include=["object", "string"]):
-            v = out[col]
-            mask = v.astype("string").str.match(r"^\s*[=+@-]", na=False)
-            if mask.any():
-                out.loc[mask, col] = "'" + v[mask].astype(str)
-        out.to_csv(buf, index=False, header=start == 0, encoding="utf-8")
-    return buf.getvalue()
+    out = data.copy()
+    for col in out.select_dtypes(include=["object", "string"]):
+        v = out[col]
+        mask = v.astype("string").str.match(r"^\s*[=+@-]", na=False)
+        if mask.any():
+            out.loc[mask, col] = "'" + v[mask].astype(str)
+    return out.to_csv(index=False).encode("utf-8-sig")
 
 
 def metric_value(metric, v, mode, t):
@@ -487,10 +455,7 @@ def records(data, t, key, title, cols, *, export_name=None, action=None):
                 up = st.checkbox(t("升序", "Ascending"), key="rp_ascending_" + key, disabled=not sort)
                 if sort:
                     data = data.sort_values(sort, ascending=up, kind="stable", na_position="last")
-                if not action and (
-                    len(data) <= 3000
-                    or st.toggle(t("准备完整导出", "Prepare full export"), key="rp_prepare_" + key)
-                ):
+                if not action:
                     st.download_button(
                         t("导出全部筛选结果", "Export filtered rows"),
                         csv_export(data[public]),
@@ -505,26 +470,13 @@ def records(data, t, key, title, cols, *, export_name=None, action=None):
             if st.session_state.get(page_key + "_scope") != scope:
                 st.session_state[page_key + "_scope"] = scope
                 st.session_state.pop(page_key, None)
-            if pages > 100:
-                page = (
-                    page_col.number_input(
-                        t(f"页码（共 {pages} 页）", f"Page of {pages}"),
-                        min_value=1,
-                        max_value=pages,
-                        key=page_key,
-                        label_visibility="collapsed",
-                        help=t(f"共 {pages} 页", f"{pages} pages"),
-                    )
-                    - 1
-                )
-            else:
-                page = page_col.selectbox(
-                    t("页码", "Page"),
-                    range(pages),
-                    format_func=lambda x: f"{x + 1} / {pages}",
-                    key=page_key,
-                    label_visibility="collapsed",
-                )
+            page = page_col.selectbox(
+                t("页码", "Page"),
+                range(pages),
+                format_func=lambda x: f"{x + 1} / {pages}",
+                key=page_key,
+                label_visibility="collapsed",
+            )
         else:
             page = 0
         shown = data.iloc[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]

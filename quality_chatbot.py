@@ -152,7 +152,7 @@ def dashboard_evidence(snapshot):
                                'dashboard', locator, '当前看板 / Current dashboard'))
     add('当前筛选与数据边界 / Current scope and limitations', {
         'scope': snapshot.get('scope'), 'selected_cc': snapshot.get('focused_cc') or None,
-        'entity_definitions': {'communities': ['TU', 'BME'], 'BME_supplier_product_types': {'CMW': 'FG', 'FSD': 'CPT'},
+        'entity_definitions': {'communities': snapshot.get('scope', {}).get('communities', ['TU', 'BME']), 'BME_supplier_product_types': {'CMW': 'FG', 'FSD': 'CPT'},
                                'product_types': ['FG', 'CPT'], 'inspection_stages': ['IQC', 'PQC', 'FQC', 'AQL']},
         'coverage': {community: {
             'available_risk_rows': len(payload.get('risk_rows', [])),
@@ -169,7 +169,7 @@ def dashboard_evidence(snapshot):
                   'SPC has an independent supplier/process scope. Do not combine it with another scope.',
                   'Recorded inspections do not establish completion or effectiveness of corrective actions.']}, 'scope')
     for community, payload in snapshot.get('communities', {}).items():
-        if community not in {'TU', 'BME'}:
+        if community not in {'TU', 'BME', 'NEA'}:
             continue
         scope = payload.get('scope')
         add(f'{community} KPI / Problem Card', {'scope': scope, 'metrics': payload.get('metrics', []),
